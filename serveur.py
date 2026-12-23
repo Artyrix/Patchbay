@@ -1126,6 +1126,13 @@ class Gestionnaire(BaseHTTPRequestHandler):
         action = corps.get("action", "modifier")
         with cfg.v:
             eqs = cfg.d.setdefault("equipements", [])
+            if action == "ordonner":
+                ordre = [str(x) for x in corps["ordre"]]
+                if sorted(ordre) != sorted(e["id"] for e in eqs):
+                    raise ValueError("la baie a changé entre-temps, recommence")
+                eqs.sort(key=lambda e: ordre.index(e["id"]))
+                cfg.sauver()
+                return {"ok": True}
             if action == "creer":
                 e = {"id": None}
                 eqs.append(e)

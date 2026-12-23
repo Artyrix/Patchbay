@@ -126,7 +126,16 @@ button.large { width: 100%; }
 #scene { flex: 1; width: 100%; height: 100%; display: block; user-select: none; }
 #scene text { font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
 #scene .num { font-size: 8.5px; fill: #8995a3; text-anchor: middle; }
-#scene .fond-rack { cursor: pointer; }
+#scene .rack { cursor: grab; }
+#scene .b-editer { cursor: pointer; }
+#scene .b-editer rect { fill: #ffffff10; stroke: #ffffff30; } #scene .b-editer text { fill: #c3ccd6; }
+#scene .b-editer:hover rect { fill: #3fd8ff26; stroke: var(--vers); } #scene .b-editer:hover text { fill: #fff; }
+/* un rack en main : les autres glissent pour lui faire place, les câbles s'effacent */
+#scene.range, #scene.range * { cursor: grabbing; }
+#scene.range .rack { transition: transform .15s ease-out; }
+#scene.range .rack.tenu { transition: none; filter: drop-shadow(0 10px 14px #000); }
+#scene.range .rack.tenu .fond-rack { stroke: #7fd3ff; stroke-width: 2.5; }
+#scene.range .cables, #scene.range .paquets { opacity: 0; } #scene.range .cartes { opacity: .3; } #scene.range .zones { display: none; }
 #scene .rack.sel .fond-rack { stroke: #7fd3ff; stroke-width: 2.5; }
 #scene .zone { cursor: crosshair; }
 #scene .zone:hover, #scene .zone.survol { stroke: #fff; stroke-width: 2; fill: #ffffff14; }

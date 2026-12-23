@@ -48,7 +48,7 @@ the dashboard through your browser.
 | `GET /api/flux[?demo=1]` | live snapshots, SSE, one per second |
 | `GET /api/etat` | current snapshot |
 | `GET /api/historique?cle=` | `eq/<id>`, `eq/<id>/<port>`, `cable/<id>`, `app/<mac>` or `internet` |
-| `POST /api/equipement` | `creer`, `modifier`, `supprimer`, `monter`, `descendre` |
+| `POST /api/equipement` | `creer`, `modifier`, `supprimer`, `monter`, `descendre`, `ordonner` (`ordre`: every id, top to bottom) |
 | `POST /api/cable` | `creer`, `modifier`, `supprimer` |
 | `POST /api/appareil` | name, type, plug, unplug, forget |
 | `POST /api/connexion`, `/api/deconnexion` | open or close a session (12 h) |

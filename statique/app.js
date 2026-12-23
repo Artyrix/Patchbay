@@ -173,7 +173,7 @@ function facadeCisco(g, eq, Y) {
     prise(g, x, y, pw, ph, !haut);
     const led = el('rect', { x: x + pw / 2 - 7, y: haut ? y - 9 : y + ph + 4, width: 14, height: 4.5, rx: 1, fill: C_LED_OFF }, g);
     txt(deco, x + pw / 2, haut ? y - 13 : y + ph + 19, n, { class: 'num' });
-    ports.set('Fa0/' + n, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led });
+    ports.set('Fa0/' + n, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led, haut, dx: 11 });
   }
   for (const n of [1, 2]) {
     const x = x0 + 24 * pas + 3 * bloc + 18 + (n - 1) * 46, y = Y + 32;
@@ -182,7 +182,7 @@ function facadeCisco(g, eq, Y) {
     txt(deco, x + pw / 2, y - 13, 'G' + n, { class: 'num' });
     el('rect', { x: x + 1, y: Y + 84, width: pw - 2, height: 20, rx: 2, fill: '#07090c', stroke: '#596473', 'stroke-opacity': .5 }, g);
     txt(deco, x + pw / 2, Y + 117, 'SFP', { class: 'num', 'font-size': 7.5 });
-    ports.set('Gi0/' + n, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led });
+    ports.set('Gi0/' + n, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led, haut: true, dx: 11 });
   }
   return { ports, h: H, leds, cadre: { x: 26, y: Y, w: W - 52, h: H } };
 }
@@ -201,7 +201,7 @@ function grillePorts(g, eq, Y, H, opts) {
     const led = el('rect', { x: x + pw / 2 - 7, y: haut ? y - 9 : y + ph + 4, width: 14, height: 4.5, rx: 1, fill: C_LED_OFF }, g);
     const t = txt(g, x + pw / 2, haut ? y - 13 : y + ph + 19, opts.etiquette ? opts.etiquette(p.id) : p.id, { class: 'num', 'pointer-events': 'none' });
     if (opts.clair) t.setAttribute('fill', '#cfcfcf');
-    ports.set(p.id, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led });
+    ports.set(p.id, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led, haut: deux && haut, dx: deux ? 11 : 0 });
   });
   return { ports, x0 };
 }
@@ -256,24 +256,125 @@ function signature(snap) {
     Object.values(snap.appareils).filter(a => a.branche).map(a => [a.mac, a.nom, a.type, a.present, a.branche, a.auto, a.ip])]);
 }
 
+/* Câblage rangé : une prise du haut sort au-dessus du rack, les autres en dessous ; le câble file à
+   droite dans l'intervalle, prend le passe-câble vertical, puis repart à gauche vers son arrivée.
+   Chaque câble a sa voie dans chaque intervalle et dans le passe-câble : jamais deux l'un sur l'autre. */
+const VOIE = 9, MARGE = 13, X_GOULOTTE = W + 8;
+const hauteurIntervalle = n => Math.max(26, 2 * MARGE + (n - 1) * VOIE);
+
+function coudes(points) {
+  // ligne brisée à angles droits, coins arrondis
+  const P = points.filter((p, i) => !i || Math.abs(p[0] - points[i - 1][0]) + Math.abs(p[1] - points[i - 1][1]) > .01);
+  let d = `M${P[0][0]},${P[0][1]}`;
+  for (let i = 1; i < P.length - 1; i++) {
+    const [a, b, c] = [P[i - 1], P[i], P[i + 1]];
+    const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]), l2 = Math.hypot(c[0] - b[0], c[1] - b[1]), r = Math.min(7, l1 / 2, l2 / 2);
+    d += ` L${b[0] - (b[0] - a[0]) / l1 * r},${b[1] - (b[1] - a[1]) / l1 * r} Q${b[0]},${b[1]} ${b[0] + (c[0] - b[0]) / l2 * r},${b[1] + (c[1] - b[1]) / l2 * r}`;
+  }
+  const f = P[P.length - 1];
+  return d + ` L${f[0]},${f[1]}`;
+}
+
 function construireScene(snap) {
   const svg = document.getElementById('scene');
   svg.textContent = '';
-  const gRacks = el('g', {}, svg), gPlugs = el('g', { 'pointer-events': 'none' }, svg), gCables = el('g', {}, svg);
-  const gZones = el('g', {}, svg), gPaquets = el('g', { filter: 'url(#f-paquet)', 'pointer-events': 'none' }, svg), gCartes = el('g', {}, svg);
+  svg.classList.remove('range');
+  const gGoulotte = el('g', { 'pointer-events': 'none' }, svg), gRacks = el('g', {}, svg), gCables = el('g', { class: 'cables' }, svg);
+  const gZones = el('g', { class: 'zones' }, svg), gPaquets = el('g', { class: 'paquets', filter: 'url(#f-paquet)', 'pointer-events': 'none' }, svg);
+  const gCartes = el('g', { class: 'cartes' }, svg);
   S.gTemp = el('g', { 'pointer-events': 'none' }, svg);
   S.gPaquets = gPaquets; S.particules = []; S.pool = []; S.liens = [];
   const geo = { eq: new Map(), cartes: new Map() };
-  let y = 18;
-  for (const e of snap.equipements) {
-    const g = el('g', { class: 'rack' + (S.sel && S.sel.type === 'eq' && S.sel.id === e.id ? ' sel' : '') }, gRacks);
-    const f = e.style === 'cisco2960' ? facadeCisco(g, e, y) : e.style === 'starlink' ? facadeStarlink(g, e, y) : facadeGenerique(g, e, y);
+
+  // 1. façades, dessinées à l'origine puis posées à leur hauteur une fois les câbles comptés
+  snap.equipements.forEach((e, rang) => {
+    const g = el('g', { class: 'rack' + (S.sel && S.sel.type === 'eq' && S.sel.id === e.id ? ' sel' : ''), 'data-eq': e.id }, gRacks);
+    const f = e.style === 'cisco2960' ? facadeCisco(g, e, 0) : e.style === 'starlink' ? facadeStarlink(g, e, 0) : facadeGenerique(g, e, 0);
     if (e.etat === 'hors ligne' || e.etat === 'snmp muet' || e.etat === 'absent') g.setAttribute('opacity', .6);
-    g.querySelector('.fond-rack').addEventListener('click', () => selectionner({ type: 'eq', id: e.id }));
-    g.addEventListener('dblclick', () => { if (e.style === 'cisco2960') ouvrirReglages('apercu'); });
     if (e.gere && e.etat !== 'en ligne') tampon(g, f.cadre, e.etat);
-    f.y = y;
+    boutonEditer(g, e, f);
+    g.addEventListener('pointerdown', ev => debutRack(ev, e.id));
+    Object.assign(f, { g, rang });
+    for (const gp of f.ports.values()) gp.g = g;
     geo.eq.set(e.id, f);
+  });
+  const nR = snap.equipements.length;
+  if (!nR) txt(svg, W / 2, 150, 'La baie est vide : ajoute un premier équipement avec « + Équipement ».', { fill: '#7c8a99', 'font-size': 20, 'text-anchor': 'middle' });
+
+  // 2. cartes : place en largeur, sous leur prise quand c'est possible
+  const cartes = [];
+  for (const a of Object.values(snap.appareils)) {
+    if (!a.branche) continue;
+    const f = geo.eq.get(a.branche[0]), gp = f && f.ports.get(a.branche[1]);
+    if (gp) cartes.push({ a, gp, f });
+  }
+  cartes.sort((p, q) => (p.gp.cx - q.gp.cx) || (p.f.rang - q.f.rang));
+  const cw = cartes.length > 9 ? 136 : 172, ch = 86, ecart = 14;
+  const parRangee = Math.max(1, Math.floor((W - 40) / (cw + ecart))), nRangees = Math.ceil(cartes.length / parRangee);
+  for (let r = 0; r < nRangees; r++) {
+    const rang = cartes.slice(r * parRangee, (r + 1) * parRangee);
+    let xs = rang.map(c => c.gp.cx + c.gp.dx - cw / 2);
+    for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i], xs[i - 1] + cw + ecart);
+    const deb = xs[xs.length - 1] + cw - (W - 20);
+    if (deb > 0) xs = xs.map(x => x - deb);
+    for (let i = xs.length - 2; i >= 0; i--) xs[i] = Math.min(xs[i], xs[i + 1] - cw - ecart);
+    const dec = 20 - xs[0];
+    if (dec > 0) xs = xs.map(x => x + dec);
+    rang.forEach((c, i) => { c.x = xs[i]; c.rangee = r; });
+  }
+
+  // 3. trajets : quels intervalles chaque câble traverse (k = au-dessus du rack k ; nR + r = au-dessus de la rangée r)
+  const voies = Array.from({ length: nR + Math.max(1, nRangees) }, () => ({ bas: [], direct: [], haut: [] }));
+  const boutPort = (f, gp) => ({ x: gp.cx + gp.dx, gp, inter: gp.haut ? f.rang : f.rang + 1, haut: gp.haut });
+  const trajets = [];
+  const trajet = (A, B, o) => {
+    const t = { A, B, o };
+    if (B.carte && A.inter === B.inter && !A.haut) {       // carte juste en dessous : pas besoin du passe-câble
+      if (Math.abs(A.x - B.x) > 1) voies[A.inter].direct.push(t);
+      t.direct = true;
+    } else for (const b of [A, B]) voies[b.inter][b.haut ? 'haut' : 'bas'].push(b);
+    trajets.push(t);
+  };
+  for (const c of snap.cables) {
+    const fa = geo.eq.get(c.a[0]), fb = geo.eq.get(c.b[0]), pa = fa && fa.ports.get(c.a[1]), pb = fb && fb.ports.get(c.b[1]);
+    if (pa && pb) trajet(boutPort(fa, pa), boutPort(fb, pb), { coul: c.couleur || C_CABLE, sel: { type: 'cable', id: c.id }, cable: c, plugs: [pa, pb] });
+  }
+  for (const c of cartes) {
+    trajet(boutPort(c.f, c.gp), { x: c.x + cw / 2, inter: nR + c.rangee, haut: true, carte: c }, { coul: COULEUR[c.a.type] || COULEUR.inconnu,
+      sel: { type: 'app', mac: c.a.mac }, mac: c.a.mac, plugs: [c.gp], present: c.a.present !== false, auto: c.a.auto });
+  }
+
+  // 4. ordre des voies (celui qui évite les croisements), puis hauteurs
+  let y = 4;
+  geo.inter = voies.map((v, k) => {
+    v.bas.sort((p, q) => q.x - p.x);
+    v.haut.sort((p, q) => p.x - q.x);
+    const gauche = v.direct.filter(t => t.B.x < t.A.x).sort((p, q) => p.A.x - q.A.x), droite = v.direct.filter(t => t.B.x >= t.A.x).sort((p, q) => q.A.x - p.A.x);
+    const ordre = [...v.bas, ...gauche, ...droite, ...v.haut], hInter = hauteurIntervalle(ordre.length) + (k === nR ? 14 : 0);
+    ordre.forEach((b, i) => { b.y = y + MARGE + i * VOIE; });
+    const I = { y, h: hInter };
+    y += hInter;
+    if (k < nR) {
+      const f = geo.eq.get(snap.equipements[k].id);
+      f.y = y;
+      f.g.style.transform = `translate(0px, ${y}px)`;
+      for (const gp of f.ports.values()) { gp.ly = gp.y; gp.y += y; gp.cy += y; }
+      y += f.h;
+    } else if (k - nR < nRangees) {
+      for (const c of cartes) if (c.rangee === k - nR) c.y = y;
+      y += ch;
+    }
+    return I;
+  });
+
+  // 5. passe-câble : les trajets courts au plus près des racks
+  const passants = trajets.filter(t => !t.direct).sort((p, q) => Math.abs(p.A.y - p.B.y) - Math.abs(q.A.y - q.B.y));
+  const largeur = Math.max(54, 32 + passants.length * VOIE);
+  passants.forEach((t, i) => { t.xg = X_GOULOTTE + 20 + i * VOIE; });
+  if (nR) goulotte(gGoulotte, X_GOULOTTE, 4, largeur, y - 4);
+
+  for (const e of snap.equipements) {
+    const f = geo.eq.get(e.id);
     for (const p of e.ports) {
       const gp = f.ports.get(p.id);
       if (!gp) continue;
@@ -283,56 +384,105 @@ function construireScene(snap) {
       gp.zone = z; gp.titre = el('title', {}, z);
       z.addEventListener('pointerdown', ev => debutGlisser(ev, { genre: 'port', eq: e.id, port: p.id, x: gp.cx, y: gp.cy }));
     }
-    y += f.h + 30;
   }
-  const basRacks = y;
-  if (!snap.equipements.length) txt(svg, W / 2, 150, 'La baie est vide : ajoute un premier équipement avec « + Équipement ».', { fill: '#7c8a99', 'font-size': 20, 'text-anchor': 'middle' });
-
-  // cartes des appareils branchés, sous leur prise
-  const cartes = [];
-  for (const a of Object.values(snap.appareils)) {
-    if (!a.branche) continue;
-    const f = geo.eq.get(a.branche[0]), gp = f && f.ports.get(a.branche[1]);
-    if (gp) cartes.push({ a, gp, ordre: gp.cx + f.y * 0.001 });
+  for (const t of trajets) {
+    const { A, B } = t, yB = B.carte ? B.carte.y : B.gp.cy;
+    const points = t.direct ? [[A.x, A.gp.cy], ...(t.y ? [[A.x, t.y], [B.x, t.y]] : []), [t.y ? B.x : A.x, yB]]
+      : [[A.x, A.gp.cy], [A.x, A.y], [t.xg, A.y], [t.xg, B.y], [B.x, B.y], [B.x, yB]];
+    ajouterLien(gCables, Object.assign(t.o, { d: coudes(points) }));
   }
-  cartes.sort((p, q) => p.ordre - q.ordre);
-  const n = cartes.length, cw = n > 9 ? 136 : 172, ch = 86, ecart = 14;
-  const parRangee = Math.max(1, Math.floor((W - 40) / (cw + ecart)));
-  let hauteur = basRacks + 20;
-  for (let r = 0; r * parRangee < n; r++) {
-    const rang = cartes.slice(r * parRangee, (r + 1) * parRangee);
-    let xs = rang.map(c => c.gp.cx - cw / 2);
-    for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i], xs[i - 1] + cw + ecart);
-    const deb = xs[xs.length - 1] + cw - (W - 20);
-    if (deb > 0) xs = xs.map(x => x - deb);
-    for (let i = xs.length - 2; i >= 0; i--) xs[i] = Math.min(xs[i], xs[i + 1] - cw - ecart);
-    const dec = 20 - xs[0];
-    if (dec > 0) xs = xs.map(x => x + dec);
-    const yc = basRacks + 90 + r * (ch + 40);
-    rang.forEach((c, i) => { c.x = xs[i]; c.y = yc; });
-    hauteur = yc + ch + 20;
-  }
-
-  // câbles entre prises : cordons qui pendent devant la baie
-  for (const c of snap.cables) {
-    const fa = geo.eq.get(c.a[0]), fb = geo.eq.get(c.b[0]);
-    const pa = fa && fa.ports.get(c.a[1]), pb = fb && fb.ports.get(c.b[1]);
-    if (!pa || !pb) continue;
-    const bas = Math.max(pa.cy, pb.cy), dy = 55 + Math.min(150, Math.abs(pa.cx - pb.cx) * 0.1);
-    const d = `M${pa.cx},${pa.cy} C${pa.cx},${bas + dy} ${pb.cx},${bas + dy} ${pb.cx},${pb.cy}`;
-    hauteur = Math.max(hauteur, bas + dy * 0.75 + 12);
-    ajouterLien(gCables, gPlugs, { d, coul: c.couleur || C_CABLE, sel: { type: 'cable', id: c.id }, cable: c, plugs: [pa, pb] });
-  }
-  // cordons vers les cartes
-  for (const c of cartes) {
-    const a = c.a, x1 = c.gp.cx, y1 = c.gp.cy, x2 = c.x + cw / 2, y2 = c.y, m = (y1 + y2) / 2;
-    ajouterLien(gCables, gPlugs, { d: `M${x1},${y1} C${x1},${m} ${x2},${m} ${x2},${y2}`, coul: COULEUR[a.type] || COULEUR.inconnu,
-      sel: { type: 'app', mac: a.mac }, mac: a.mac, plugs: [c.gp], present: a.present !== false, auto: a.auto });
-    carte(gCartes, c, cw, ch);
-    geo.cartes.set(a.mac, c);
-  }
-  svg.setAttribute('viewBox', `0 0 ${W} ${Math.max(hauteur, 300)}`);
+  for (const c of cartes) { carte(gCartes, c, cw, ch); geo.cartes.set(c.a.mac, c); }
+  svg.setAttribute('viewBox', `0 0 ${X_GOULOTTE + largeur + 6} ${Math.max(y + 12, 300)}`);
   S.geo = geo;
+}
+
+function goulotte(g, x, y, w, hh) {
+  el('rect', { x, y, width: w, height: hh, rx: 5, fill: '#0d1218', stroke: '#27313c', 'stroke-width': 1.4 }, g);
+  for (let v = y + 9; v < y + hh - 6; v += VOIE) for (const dx of [3, w - 12]) el('rect', { x: x + dx, y: v, width: 9, height: 4, rx: 1.5, fill: '#212a34' }, g);
+}
+
+/* ------------------------------------------------------------------ racks : bouton Éditer, déplacement à la souris */
+function boutonEditer(g, e, f) {
+  const [x, y] = e.style === 'cisco2960' ? [238, 28] : e.style === 'starlink' ? [400, 40] : [274, f.h - 35];
+  const B = el('g', { class: 'b-editer', transform: `translate(${x},${y})` }, g);
+  el('rect', { width: 64, height: 21, rx: 5 }, B);
+  txt(B, 32, 14.5, 'Éditer', { 'font-size': 11.5, 'text-anchor': 'middle' });
+  B.addEventListener('pointerdown', ev => ev.stopPropagation());
+  B.addEventListener('click', () => {
+    selectionner({ type: 'eq', id: e.id });
+    const nom = document.querySelector('#p-contenu .p-grille input');
+    if (nom) { nom.closest('.p-bloc').scrollIntoView({ block: 'nearest' }); nom.select(); }
+  });
+}
+let clicRack = { id: null, t: 0 };
+function debutRack(ev, id) {
+  if (ev.button !== 0 || S.rack) return;
+  ev.preventDefault();
+  if (document.activeElement) document.activeElement.blur();
+  const svg = document.getElementById('scene'), y0 = pointSvg(ev).y, p0 = [ev.clientX, ev.clientY], geo = S.geo;
+  const depart = S.snap.equipements.map(e => e.id), f = geo.eq.get(id);
+  let ordre = depart.slice(), actif = false;
+  const placer = (v, y) => { v.g.style.transform = `translate(0px, ${y}px)`; };
+  // positions des emplacements pour un ordre donné
+  const cases = o => { let y = geo.eq.get(depart[0]).y; return new Map(o.map((k, i) => { const r = [k, y]; y += geo.eq.get(k).h + (geo.inter[i + 1] ? geo.inter[i + 1].h : 26); return r; })); };
+  const bouge = e => {
+    if (!actif) {
+      if (S.demo || depart.length < 2 || Math.hypot(e.clientX - p0[0], e.clientY - p0[1]) < 6) return;
+      actif = true; S.rack = id;
+      svg.classList.add('range'); f.g.classList.add('tenu');
+      f.g.parentNode.appendChild(f.g);
+    }
+    const y = f.y + pointSvg(e).y - y0, c = cases(ordre), milieu = y + f.h / 2;
+    placer(f, y);
+    const autres = ordre.filter(k => k !== id);
+    const avant = autres.filter(k => c.get(k) + geo.eq.get(k).h / 2 < milieu).length;
+    const nouveau = [...autres.slice(0, avant), id, ...autres.slice(avant)];
+    if (nouveau.join() !== ordre.join()) {
+      ordre = nouveau;
+      for (const [k, v] of cases(ordre)) if (k !== id) placer(geo.eq.get(k), v);
+    }
+  };
+  const fin = async e => {
+    window.removeEventListener('pointermove', bouge);
+    window.removeEventListener('pointerup', fin);
+    window.removeEventListener('pointercancel', fin);
+    if (!actif) {
+      if (e.type === 'pointercancel') return;
+      const double = clicRack.id === id && performance.now() - clicRack.t < 400;
+      clicRack = { id, t: performance.now() };
+      const eq = eqDe(id);
+      if (double && eq && eq.style === 'cisco2960') ouvrirReglages('apercu'); else selectionner({ type: 'eq', id });
+      return;
+    }
+    if (e.type === 'pointercancel') ordre = depart;
+    f.g.classList.remove('tenu');
+    placer(f, cases(ordre).get(id));                       // le rack s'enclenche dans son emplacement
+    await new Promise(ok => setTimeout(ok, 170));
+    S.rack = null;
+    if (ordre.join() !== depart.join()) {
+      S.ordre = { ids: ordre, fin: Date.now() + 5000 };    // garde l'ordre voulu le temps que le serveur le renvoie
+      const r = await posterOrdre(ordre);
+      if (r.erreur) { S.ordre = null; alert(r.erreur); }
+    }
+    S.sig = '';
+    appliquerOrdre(S.snap);
+    majScene(S.snap);
+    if (S.onglet === 'reseau') rendrePanneau();
+  };
+  window.addEventListener('pointermove', bouge);
+  window.addEventListener('pointerup', fin);
+  window.addEventListener('pointercancel', fin);
+}
+async function posterOrdre(ids) {
+  try { return await poster('/api/equipement', { action: 'ordonner', ordre: ids }); }
+  catch { return { erreur: 'le serveur ne répond pas : l\'ordre des racks n\'est pas enregistré' }; }
+}
+function appliquerOrdre(snap) {
+  const o = S.ordre;
+  if (!o) return;
+  if (Date.now() > o.fin || snap.equipements.map(e => e.id).join() === o.ids.join()) { if (Date.now() > o.fin) S.ordre = null; return; }
+  const rang = e => { const i = o.ids.indexOf(e.id); return i < 0 ? 99 : i; };
+  snap.equipements.sort((a, b) => rang(a) - rang(b));
 }
 
 function tampon(g, k, etat) {
@@ -345,18 +495,18 @@ function tampon(g, k, etat) {
   txt(G, cx, cy + 11, lib, { fill: coul, 'font-size': 30, 'font-weight': 900, 'letter-spacing': 5, 'text-anchor': 'middle' });
 }
 
-function ajouterLien(gCables, gPlugs, o) {
+function ajouterLien(gCables, o) {
   const present = o.present !== false;
   for (const pg of o.plugs) {   // fiche RJ45 enfichée dans la prise
-    el('rect', { x: pg.x + 4, y: pg.y + 3, width: pg.w - 8, height: pg.h - 6, rx: 2, fill: o.coul, opacity: present ? .85 : .35 }, gPlugs);
-    el('rect', { x: pg.x + 9, y: pg.y + 6, width: pg.w - 18, height: pg.h - 12, rx: 1, fill: '#000', opacity: .25 }, gPlugs);
+    el('rect', { x: pg.x + 4, y: pg.ly + 3, width: pg.w - 8, height: pg.h - 6, rx: 2, fill: o.coul, opacity: present ? .85 : .35, 'pointer-events': 'none' }, pg.g);
+    el('rect', { x: pg.x + 9, y: pg.ly + 6, width: pg.w - 18, height: pg.h - 12, rx: 1, fill: '#000', opacity: .25, 'pointer-events': 'none' }, pg.g);
   }
-  el('path', { d: o.d, fill: 'none', stroke: '#000', 'stroke-width': 7, opacity: .4, 'stroke-linecap': 'round', 'pointer-events': 'none' }, gCables);
+  el('path', { d: o.d, fill: 'none', stroke: '#000', 'stroke-width': 6, opacity: .45, 'stroke-linecap': 'round', 'pointer-events': 'none' }, gCables);
   const path = el('path', { d: o.d, fill: 'none', stroke: o.coul, 'stroke-width': 3.4, opacity: present ? .55 : .2, 'pointer-events': 'none',
     'stroke-linecap': 'round', 'stroke-dasharray': present ? (o.auto ? '2 6' : '') : '6 6' }, gCables);
-  const zone = el('path', { d: o.d, fill: 'none', stroke: 'transparent', 'stroke-width': 14, class: 'prise-cable' }, gCables);
+  const zone = el('path', { d: o.d, fill: 'none', stroke: 'transparent', 'stroke-width': VOIE, class: 'prise-cable' }, gCables);
   zone.addEventListener('click', () => selectionner(o.sel));
-  const L = Object.assign(o, { path, pts: echantillonner(path, 80), accV: Math.random(), accD: Math.random(), present });
+  const L = Object.assign(o, { path, pts: echantillonner(path, 240), long: Math.min(2.6, Math.max(1, path.getTotalLength() / 550)), accV: Math.random(), accD: Math.random(), present });
   S.liens.push(L);
   return L;
 }
@@ -419,8 +569,8 @@ function debutGlisser(ev, src) {
       document.body.classList.add('cablage');
     }
     if (!D.actif) return;
-    const q = pointSvg(e), m = Math.max(src.y, q.y) + 40;
-    D.ligne.setAttribute('d', `M${src.x},${src.y} C${src.x},${m} ${q.x},${m} ${q.x},${q.y}`);
+    const q = pointSvg(e), m = (src.y + q.y) / 2;
+    D.ligne.setAttribute('d', coudes([[src.x, src.y], [src.x, m], [q.x, m], [q.x, q.y]]));
     const c = cibleSous(e);
     if (D.survol && D.survol.el) D.survol.el.classList.remove('survol');
     D.survol = c && !(c.genre === 'carte' && src.genre === 'carte') ? c : null;
@@ -454,6 +604,7 @@ function debutGlisser(ev, src) {
 
 /* ------------------------------------------------------------------ mise à jour chaque seconde */
 function majScene(snap) {
+  if (S.rack) return;          // un rack est en main : on ne redessine rien sous la souris
   const sig = signature(snap);
   if (sig !== S.sig) { S.sig = sig; construireScene(snap); }
   const geo = S.geo;
@@ -510,7 +661,7 @@ let tPrec = performance.now();
 function boucle(t) {
   const dt = Math.min(0.1, (t - tPrec) / 1000);
   tPrec = t;
-  if (S.geo) {
+  if (S.geo && !S.rack) {
     for (const f of S.geo.eq.values()) for (const gp of f.ports.values()) {
       const e = gp.etat;
       if (!e) continue;
@@ -552,7 +703,7 @@ function lancer(L, vers) {
   const e = S.pool.pop() || el('circle', {}, S.gPaquets);
   e.setAttribute('r', Math.min(5, 2 + 0.55 * Math.log10(Math.max(1, r / 1e3))).toFixed(1));
   e.setAttribute('fill', vers ? C_VERS : C_DEPUIS);
-  const duree = Math.max(0.6, 1.5 - 0.09 * Math.log10(Math.max(1, r))) * (0.9 + 0.2 * Math.random());
+  const duree = Math.max(0.6, 1.5 - 0.09 * Math.log10(Math.max(1, r))) * (0.9 + 0.2 * Math.random()) * L.long;
   S.particules.push({ e, L, vers, f: 0, duree });
 }
 
@@ -886,6 +1037,7 @@ function panneauInternet(box) {
 /* ------------------------------------------------------------------ application d'un instantané */
 function appliquer(snap) {
   const premier = !S.snap;
+  appliquerOrdre(snap);
   S.snap = snap;
   majScene(snap);
   const n = snap.internet || {};

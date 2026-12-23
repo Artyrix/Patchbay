@@ -72,6 +72,13 @@ class Topologie(unittest.TestCase):
         self.assertEqual(self.post("/api/equipement", {"action": "creer", "nom": "X", "ports": 99})[0], 400)
         self.assertEqual(json.dumps(self.cfg.d), avant)
 
+    def test_ordre_des_racks(self):
+        self.assertTrue(self.post("/api/equipement", {"action": "ordonner", "ordre": ["petit", "starlink", "cisco"]})[1]["ok"])
+        self.assertEqual([e["id"] for e in serveur.Config().d["equipements"]], ["petit", "starlink", "cisco"])
+        for faux in (["petit", "cisco"], ["petit", "petit", "cisco"], ["petit", "starlink", "x"]):
+            self.assertEqual(self.post("/api/equipement", {"action": "ordonner", "ordre": faux})[0], 400)
+        self.assertEqual([e["id"] for e in self.cfg.d["equipements"]], ["petit", "starlink", "cisco"])
+
     def test_autre_site_bloque(self):
         self.assertEqual(self.post("/api/equipement", {"action": "supprimer", "id": "petit"}, "text/plain")[0], 415)
         self.assertIsNotNone(self.cfg.equipement("petit"))

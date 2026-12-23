@@ -14,8 +14,9 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 ## What it does
 
 - **Build your bay**: add rack units (switch, router, box, firewall…), choose name, model, port count, and whether
-  the unit is manageable.
+  the unit is manageable. Hold and drag a unit to move it up or down; it snaps into place.
 - **Wire it**: drag socket to socket to lay a cable, or socket to card to plug in a device.
+  Cables run through a cable duct on the right, each in its own lane.
 - **See it live**: port LEDs, link speed, throughput per port, cable and device, 15 minutes of history.
 - **Find devices**: ARP table and `nmap` sweep. A device behind an SNMP switch is placed on its port automatically.
 - **Manage a Cisco Catalyst 2960** from its own page: overview and health, connected devices, ports, VLANs, IOS
