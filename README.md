@@ -22,7 +22,8 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 - **Manage a Cisco Catalyst 2960** from its own page: overview and health, connected devices, ports, VLANs, IOS
   commands, running configuration, log.
 - **Serial console in the browser**: works even when the switch has no network.
-- **Starlink**: throughput, latency and packet loss read from the dish's local API.
+- **Starlink**: throughput, latency and packet loss read from the dish's local API and shown on a small LCD on
+  its rack face.
 - **Demo mode**: simulated traffic on your own topology.
 
 ![Serial console, sample output](docs/images/console.png)

@@ -224,6 +224,54 @@ function facadeGenerique(g, eq, Y) {
   return { ports, h: H, leds: { SYST: syst }, cadre: { x: 26, y: Y, w: W - 52, h: H } };
 }
 
+/* Petit écran LCD rétroéclairé : chiffres à 7 segments (les segments éteints restent un peu visibles) */
+const LCD_ENCRE = '#0f1a20';
+const SEGMENTS = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
+function chiffre7(g, x, y) {
+  const w = 15, m = 13, e = 1.7;    // largeur, demi-hauteur, demi-épaisseur
+  const hz = v => `M1.6,${v} l${e},${-e} H${w - 1.6 - e} l${e},${e} l${-e},${e} H${1.6 + e} Z`;
+  const vt = (u, v) => `M${u},${v + 1.6} l${e},${e} V${v + m - 1.6 - e} l${-e},${e} l${-e},${-e} V${v + 1.6 + e} Z`;
+  const formes = { a: hz(0), g: hz(m), d: hz(2 * m), f: vt(0, 0), b: vt(w, 0), e: vt(0, m), c: vt(w, m) };
+  const G = el('g', { transform: `translate(${x},${y}) skewX(-6)`, fill: LCD_ENCRE }, g), segs = {};
+  for (const k in formes) segs[k] = el('path', { d: formes[k], opacity: .06 }, G);
+  const virgule = el('path', { d: `M${w + 3.2},${2 * m - 1} h3 l-2,5.5 h-1.6 Z`, opacity: .06 }, G);
+  return (c, v) => {
+    const on = SEGMENTS[c] || '';
+    for (const k in segs) segs[k].setAttribute('opacity', on.includes(k) ? .92 : .06);
+    virgule.setAttribute('opacity', v ? .92 : .06);
+  };
+}
+function ecranLcd(g, x, y) {
+  const w = 520, hh = 78;
+  el('rect', { x, y, width: w, height: hh, rx: 6, fill: '#050505', stroke: '#333', 'stroke-width': 1.2 }, g);
+  const E = el('g', { transform: `translate(${x + 7},${y + 7})` }, g), ew = w - 14, eh = hh - 14;
+  const fond = el('rect', { width: ew, height: eh, rx: 2.5, fill: 'url(#g-lcd)' }, E);
+  el('rect', { width: ew, height: eh, rx: 2.5, fill: 'url(#p-lcd)' }, E);
+  const police = { fill: LCD_ENCRE, 'font-family': 'ui-monospace, Consolas, monospace', 'font-weight': 700 };
+  const valeur = (px, lib) => {
+    txt(E, px, 14, lib, Object.assign({ 'font-size': 9, 'letter-spacing': 1.2, opacity: .8 }, police));
+    const cases = [0, 1, 2].map(i => chiffre7(E, px + 4 + i * 24, 24)), unite = txt(E, px + 78, 50, '', Object.assign({ 'font-size': 11 }, police));
+    return (nombre, u) => {      // nombre : « 253 », « 4,4 » ; null = pas de mesure
+      const c = [];
+      for (const ch of nombre == null ? '---' : nombre) if (ch === ',') c[c.length - 1][1] = true; else c.push([ch, false]);
+      while (c.length < 3) c.unshift([' ', false]);
+      cases.forEach((f, i) => f(...c[i]));
+      unite.textContent = u;
+    };
+  };
+  const down = valeur(14, 'RÉCEPTION'), up = valeur(146, 'ENVOI'), lat = valeur(278, 'LATENCE');
+  el('path', { d: `M136,9 V${eh - 9} M268,9 V${eh - 9} M392,9 V${eh - 9}`, stroke: LCD_ENCRE, opacity: .22 }, E);
+  txt(E, 402, 14, 'RÉC. 30 S', Object.assign({ 'font-size': 9, 'letter-spacing': 1, opacity: .8 }, police));
+  const barres = [...Array(30).keys()].map(i => el('rect', { x: 402 + i * 3.1, width: 2.2, fill: LCD_ENCRE, opacity: .8 }, E));
+  return (n, ok) => {
+    const d = v => { const [a, b] = ok && v != null ? debit(v).split(' ') : [null, 'Mb/s']; return [a && a.replace(',', '').length > 3 ? '999' : a, b]; };
+    down(...d(n.down)); up(...d(n.up)); lat(ok && n.latence != null ? String(Math.min(999, Math.round(n.latence))) : null, 'ms');
+    fond.setAttribute('opacity', ok ? 1 : .45);          // rétroéclairage baissé quand l'antenne ne répond pas
+    const pts = NET.pts.slice(-30).map(p => p[1] || 0), max = Math.max(1, ...pts);
+    barres.forEach((b, i) => { const v = pts[pts.length - 30 + i] || 0, t = Math.max(1, Math.round(v / max * 11) * 3); b.setAttribute('y', 54 - t); b.setAttribute('height', t); });
+  };
+}
+
 function facadeStarlink(g, eq, Y) {
   const H = 104;
   oreilles(g, Y, H, '#111');
@@ -233,17 +281,9 @@ function facadeStarlink(g, eq, Y) {
   txt(deco, 58, Y + 68, coupe(eq.nom, 34) + (eq.modele ? ' · ' + eq.modele : ''), { fill: '#8a8a8a', 'font-size': 11 });
   const pastille = el('circle', { cx: 62, cy: Y + 85, r: 3.5, fill: '#555' }, deco);
   const statut = txt(deco, 72, Y + 89, '', { fill: '#bdbdbd', 'font-size': 11 });
-  // relevé façon application Starlink : chiffres fins, blanc et orange
-  const xs = 520;
-  el('line', { x1: xs - 30, y1: Y + 22, x2: xs - 30, y2: Y + H - 22, stroke: '#262626' }, deco);
-  txt(deco, xs, Y + 34, 'RÉCEPTION', { fill: '#7a7a7a', 'font-size': 9.5, 'letter-spacing': 2 });
-  const down = txt(deco, xs, Y + 68, '—', { fill: '#fff', 'font-size': 26, 'font-weight': 300 });
-  txt(deco, xs + 200, Y + 34, 'ENVOI', { fill: '#7a7a7a', 'font-size': 9.5, 'letter-spacing': 2 });
-  const up = txt(deco, xs + 200, Y + 68, '—', { fill: '#f5a524', 'font-size': 26, 'font-weight': 300 });
-  txt(deco, xs + 400, Y + 34, 'LATENCE', { fill: '#7a7a7a', 'font-size': 9.5, 'letter-spacing': 2 });
-  const lat = txt(deco, xs + 400, Y + 68, '—', { fill: '#fff', 'font-size': 26, 'font-weight': 300 });
+  const lcd = eq.ports.length <= 8 ? ecranLcd(deco, 500, Y + 13) : null;
   const { ports } = grillePorts(g, eq, Y, H, { clair: true, etiquette: id => 'LAN ' + id });
-  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, starlink: { pastille, statut, down, up, lat } };
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, starlink: { pastille, statut, lcd } };
 }
 
 /* ------------------------------------------------------------------ scène */
@@ -632,9 +672,7 @@ function majScene(snap) {
       const n = snap.internet || {}, ok = n.etat === 'en ligne', k = f.starlink;
       k.pastille.setAttribute('fill', ok ? '#3ecf5a' : '#e5484d');
       k.statut.textContent = ok ? `En ligne · pertes ${(100 * (n.pertes || 0)).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : (n.etat === 'muette' ? 'Antenne muette' : 'Hors ligne');
-      k.down.textContent = ok ? debit(n.down) : '—';
-      k.up.textContent = ok ? debit(n.up) : '—';
-      k.lat.textContent = ok && n.latence != null ? Math.round(n.latence) + ' ms' : '—';
+      if (k.lcd) k.lcd(n, ok);
     }
   }
   for (const L of S.liens) {
