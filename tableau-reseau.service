@@ -1,0 +1,23 @@
+[Unit]
+Description=Tableau réseau (switches, appareils, trafic) sur le port 8080
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@UTILISATEUR@
+Group=@UTILISATEUR@
+Environment=RESEAU_DONNEES=/var/lib/tableau-reseau
+ExecStart=/usr/bin/python3 /opt/tableau-reseau/serveur.py
+Restart=always
+RestartSec=3
+# nmap --privileged (balayage ARP) a besoin de ces deux capacités, rien d'autre
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tableau-reseau
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

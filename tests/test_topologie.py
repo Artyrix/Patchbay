@@ -1,0 +1,104 @@
+"""Tests hors réseau : python3 -m unittest discover tests"""
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+
+DOSSIER = tempfile.mkdtemp()
+os.environ["RESEAU_DONNEES"] = DOSSIER
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import cisco      # noqa: E402
+import serveur    # noqa: E402
+
+V1 = {"interface": "lo", "lan": "192.0.2.0/24",
+      "appareils": {"02:00:00:00:00:01": {"nom": "Box", "type": "box"}, "02:00:00:00:00:02": {"nom": "PC", "type": "pc"}},
+      "switches": [{"id": "cisco", "nom": "Cisco", "genre": "cisco2960", "snmp": {"hote": "192.0.2.9", "communaute": "secrete"}},
+                   {"id": "petit", "nom": "Petit", "genre": "simple", "ports": 8,
+                    "affectation": {"1": "02:00:00:00:00:01", "2": "02:00:00:00:00:02"}}],
+      "liens": [{"a": ["cisco", "Gi0/1"], "b": ["petit", 3]}]}
+
+
+class Topologie(unittest.TestCase):
+    def setUp(self):
+        with open(serveur.FICHIER_CONFIG, "w") as f:
+            json.dump(V1, f)
+        self.cfg = serveur.Config()
+        self.E = serveur.Etat(self.cfg)
+        serveur.Gestionnaire.E = self.E
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serveur.Gestionnaire)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def post(self, url, corps, ct="application/json"):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=5)
+        c.request("POST", url, json.dumps(corps), {"Content-Type": ct})
+        r = c.getresponse()
+        rep = r.status, json.loads(r.read())
+        c.close()
+        return rep
+
+    def test_migration(self):
+        self.assertEqual([e["style"] for e in self.cfg.d["equipements"]], ["starlink", "cisco2960", "generique"])
+        bouts = [(c["a"], c["b"]) for c in self.cfg.d["cables"]]
+        self.assertIn((["starlink", "1"], ["petit", "1"]), bouts)
+        self.assertIn((["cisco", "Gi0/1"], ["petit", "3"]), bouts)
+        self.assertEqual(self.cfg.d["appareils"]["02:00:00:00:00:02"]["branche"], ["petit", "2"])
+        for f in (serveur.FICHIER_CONFIG, serveur.FICHIER_CONFIG + ".v1"):
+            self.assertEqual(os.stat(f).st_mode & 0o777, 0o600)
+
+    def test_cable_cree_et_garde(self):
+        n = len(self.cfg.d["cables"])
+        code, r = self.post("/api/cable", {"action": "creer", "a": ["cisco", "Fa0/1"], "b": ["petit", "5"]})
+        self.assertEqual((code, r["ok"], len(self.cfg.d["cables"])), (200, True, n + 1))
+        with open(serveur.FICHIER_CONFIG) as f:
+            self.assertEqual(len(json.load(f)["cables"]), n + 1)
+
+    def test_prise_occupee(self):
+        corps = {"action": "creer", "a": ["cisco", "Fa0/2"], "b": ["petit", "2"]}
+        self.assertTrue(self.post("/api/cable", corps)[1]["occupe"])
+        self.assertTrue(self.post("/api/cable", dict(corps, remplacer=True))[1]["ok"])
+        self.assertNotIn("branche", self.cfg.d["appareils"]["02:00:00:00:00:02"])
+
+    def test_requete_refusee_sans_trace(self):
+        avant = json.dumps(self.cfg.d)
+        self.assertEqual(self.post("/api/equipement", {"action": "creer", "nom": "X", "ports": 99})[0], 400)
+        self.assertEqual(json.dumps(self.cfg.d), avant)
+
+    def test_autre_site_bloque(self):
+        self.assertEqual(self.post("/api/equipement", {"action": "supprimer", "id": "petit"}, "text/plain")[0], 415)
+        self.assertIsNotNone(self.cfg.equipement("petit"))
+
+    def test_acces_snmp_protege(self):
+        deplacer = {"action": "modifier", "id": "cisco", "snmp": {"hote": "192.0.2.66"}}
+        self.assertEqual(self.post("/api/equipement", deplacer)[0], 400)            # communauté non redonnée
+        self.cfg.d["admin"] = {"sel": "00", "hash": "00"}
+        deplacer["snmp"]["communaute"] = "autre"
+        self.assertEqual(self.post("/api/equipement", deplacer)[0], 401)            # sans connexion
+        self.assertEqual(self.cfg.cisco()["snmp"], {"hote": "192.0.2.9", "communaute": "secrete"})
+        self.assertTrue(self.post("/api/equipement", {"action": "modifier", "id": "cisco", "nom": "Renommé"})[1]["ok"])
+
+    def test_console_et_reglages_fermes(self):
+        for url in ("/api/serie/envoi", "/api/cisco/console"):
+            self.assertEqual(self.post(url, {"texte": "x"})[0], 401)
+
+    def test_instantane_sans_secret(self):
+        for demo in (False, True):
+            self.assertNotIn("secrete", json.dumps(serveur.construire(self.E, demo)))
+
+    def test_masquage(self):
+        t = cisco.masquer("username a secret 5 $1$abc\nsnmp-server community secrete RO\nhostname S")
+        self.assertNotIn("$1$abc", t)
+        self.assertNotIn("secrete", t)
+        self.assertIn("hostname S", t)
+
+
+if __name__ == "__main__":
+    unittest.main()

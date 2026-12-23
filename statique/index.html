@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patchbay</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='4' width='14' height='8' rx='1.5' fill='%2322303f'/%3E%3Ccircle cx='4' cy='8' r='1.3' fill='%233dff7a'/%3E%3Ccircle cx='8' cy='8' r='1.3' fill='%233fd8ff'/%3E%3Ccircle cx='12' cy='8' r='1.3' fill='%23ffb444'/%3E%3C/svg%3E">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-cisco" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#46505d"/><stop offset=".08" stop-color="#36404c"/>
+      <stop offset=".9" stop-color="#262d36"/><stop offset="1" stop-color="#1b2027"/>
+    </linearGradient>
+    <linearGradient id="g-simple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b3f46"/><stop offset=".1" stop-color="#2a2d33"/>
+      <stop offset="1" stop-color="#17191d"/>
+    </linearGradient>
+    <linearGradient id="g-starlink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1a1a"/><stop offset=".06" stop-color="#0b0b0b"/>
+      <stop offset="1" stop-color="#030303"/>
+    </linearGradient>
+    <linearGradient id="g-carte" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18202b"/><stop offset="1" stop-color="#10151c"/>
+    </linearGradient>
+    <linearGradient id="g-prise" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b0e12"/><stop offset="1" stop-color="#05070a"/>
+    </linearGradient>
+    <filter id="f-lueur" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="f-paquet" x="-300%" y="-300%" width="700%" height="700%">
+      <feGaussianBlur stdDeviation="2.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <pattern id="p-trous" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.1" fill="#0d1014"/>
+    </pattern>
+  </defs>
+</svg>
+
+<aside id="panneau">
+  <div class="p-tete">
+    <div class="titre"><span class="logo"></span><b id="titre">Patchbay</b></div>
+    <span id="direct" class="direct hs">connexion…</span>
+  </div>
+  <div class="p-onglets" id="p-onglets">
+    <button data-onglet="reseau">Réseau</button>
+    <button data-onglet="proprietes">Propriétés</button>
+    <button data-onglet="internet">Internet</button>
+  </div>
+  <div class="p-contenu" id="p-contenu"></div>
+  <div class="p-pied">
+    <button id="demo" title="Trafic simulé sur ta topologie (rien n'est modifié)">Démo</button>
+    <span id="horloge"></span>
+  </div>
+</aside>
+
+<main id="vue">
+  <div class="v-barre">
+    <div class="stats" id="stats"></div>
+    <div class="aide">Glisse d'une prise à une autre pour poser un câble · d'une prise vers une carte pour brancher un appareil · double-clic sur un équipement administrable pour sa fiche</div>
+    <button id="ajout-eq">+ Équipement</button>
+    <button id="ajout-app">+ Appareil</button>
+  </div>
+  <div id="bandeau-demo" hidden>DÉMO : trafic simulé sur ta topologie. Rien de réel ici.</div>
+  <div class="v-scene"><svg id="scene" preserveAspectRatio="xMidYMin meet"></svg></div>
+</main>
+
+<section id="reglages" hidden></section>
+
+<script src="app.js"></script>
+<script src="reglages.js"></script>
+</body>
+</html>

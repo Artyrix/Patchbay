@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent du tableau réseau (compteurs de la carte réseau, diffusés au mini-PC)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/tableau-reseau/agent.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
