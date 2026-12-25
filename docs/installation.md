@@ -62,3 +62,21 @@ systemctl --user enable --now tableau-agent
 ```
 
 `agent-systeme.service` is the system-wide version; it expects the script in `/opt/tableau-reseau-agent/`.
+
+## Disks of a NAS
+
+On the NAS, install the system-wide agent, then add `--disques` with `sudo systemctl edit tableau-reseau-agent`:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 /opt/tableau-reseau-agent/agent.py --disques
+```
+
+In the page, **+ Équipement**, face **NAS 2U (disques)**, and pick the NAS in the MAC address list. Each disk is named after
+the mount point of its largest file system (`/srv/disks/d1` shows as `d1`).
+
+- The agent reads kernel counters only. It needs no rights, does not wake a sleeping disk, and never sends file names.
+- Anyone on the network can receive these broadcasts: disk names, models, sizes and speeds.
+- Linux keeps incoming files in memory and writes them in bursts. During a copy, a write LED can stay dark for up to about
+  30 seconds; the text then reads "Reçoit des données, encore en mémoire".

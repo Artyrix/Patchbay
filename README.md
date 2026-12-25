@@ -19,9 +19,11 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
   Cables run through a cable duct on the right, each in its own lane.
 - **See it live**: port LEDs, link speed, throughput per port, cable and device, 15 minutes of history.
 - **Find devices**: ARP table and `nmap` sweep. A device behind an SNMP switch is placed on its port automatically.
-- **Manage a Cisco Catalyst 2960** from its own page: overview and health, connected devices, ports, VLANs, IOS
+- **Watch a NAS work**: a 2U face with one upright tray per disk. Write and read LEDs, speed, how full each disk is, and a
+  plain sentence saying what the NAS is doing.
+- **Manage a Cisco Catalyst 2960 or C891F router** from its own page: overview and health, connected devices, ports, VLANs, IOS
   commands, running configuration, log.
-- **Serial console in the browser**: works even when the switch has no network.
+- **Serial console in the browser**: works even when the switch has no network. On the C891F face, click the console socket.
 - **Starlink**: throughput, latency and packet loss read from the dish's local API and shown on a small LCD on
   its rack face.
 - **Demo mode**: simulated traffic on your own topology.
@@ -34,6 +36,7 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 |---|---|---|
 | SNMP v2c | ports, speed, traffic, MAC addresses | a manageable switch |
 | `agent.py` | traffic of one Linux machine | the agent running on that machine |
+| `agent.py --disques` | also reads, writes and free space of each disk | the same, on the NAS |
 | Starlink dish | internet traffic, latency, loss | a Starlink connection |
 | ARP + `nmap` | which devices are present | nothing |
 
@@ -69,7 +72,7 @@ Then follow [Installation](docs/installation.md), and [Cisco setup](docs/cisco.m
 ## Documentation
 
 - [Installation and configuration](docs/installation.md)
-- [Cisco Catalyst setup](docs/cisco.md)
+- [Cisco setup](docs/cisco.md)
 - [Architecture and HTTP API](docs/architecture.md)
 
 ## Tests
@@ -80,7 +83,8 @@ python3 -m unittest discover tests
 
 ## Status
 
-Running with one Catalyst 2960-Plus 48TC-L (IOS 15.2), one unmanaged switch and one Starlink dish. SNMP reading of
+Running with one C891F-K9 router (IOS 15.6), one four-disk Debian NAS and one Starlink dish; also used with a
+Catalyst 2960-Plus 48TC-L (IOS 15.2). On the C891F, trunks and VLAN changes from the page have not been tried yet. SNMP reading of
 other brands is written against the standard MIBs but has not been tested on real hardware.
 
 Not affiliated with Cisco or Starlink; their names belong to their owners.

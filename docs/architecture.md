@@ -13,7 +13,7 @@ browser ──HTTP / SSE──> serveur.py ──SNMP──────> managea
 |---|---|
 | `serveur.py` | collectors, topology, history, HTTP server |
 | `cisco.py` | IOS sessions, parsing, settings with automatic rollback |
-| `agent.py` | broadcasts one machine's counters |
+| `agent.py` | broadcasts one machine's counters, and its disks with `--disques` |
 | `statique/app.js` | bay, wiring, left panel |
 | `statique/reglages.js` | Cisco page and terminal |
 
@@ -34,6 +34,10 @@ page. History is kept in memory (900 points per series) and is lost on restart.
 }
 ```
 
+Rack faces (`style`): `generique`, `cisco2960`, `cisco891`, `starlink`, `nas2u`. What differs between the Cisco models
+(ports, commands, options) is in `MODELES`, in `cisco.py`. A `nas2u` unit has `baies` (tray count) and a `mac`, which
+links it to the agent running on the NAS; its live disks are in the snapshot under `nas`.
+
 A port holds one cable or one device. When no device is assigned to a managed port and at most three MAC addresses are
 seen there, those devices are placed on it automatically (`"auto": true` in the snapshot; never saved). Version 1
 files are migrated on start-up and the original is kept as `config.json.v1`.
@@ -47,7 +51,7 @@ the dashboard through your browser.
 |---|---|
 | `GET /api/flux[?demo=1]` | live snapshots, SSE, one per second |
 | `GET /api/etat` | current snapshot |
-| `GET /api/historique?cle=` | `eq/<id>`, `eq/<id>/<port>`, `cable/<id>`, `app/<mac>` or `internet` |
+| `GET /api/historique?cle=` | `eq/<id>`, `eq/<id>/<port>`, `cable/<id>`, `app/<mac>`, `disque/<id>/<disk>` or `internet` |
 | `POST /api/equipement` | `creer`, `modifier`, `supprimer`, `monter`, `descendre`, `ordonner` (`ordre`: every id, top to bottom) |
 | `POST /api/cable` | `creer`, `modifier`, `supprimer` |
 | `POST /api/appareil` | name, type, plug, unplug, forget |
