@@ -83,10 +83,10 @@ the mount point of its largest file system (`/srv/disks/d1` shows as `d1`).
 
 ## Load of a PC or mini-PC
 
-Same method, with `--systeme` instead of `--disques` (both can be used together) and the face **PC 2U** or **Mini-PC sur
-étagère**. For the user service, the command is
+Same method, with `--systeme` instead of `--disques` (both can be used together) and the face **PC 2U** or **Mini-PC
+1U**. For the user service, the command is
 `ExecStart=/usr/bin/python3 %h/.local/share/tableau-reseau/agent.py --systeme`.
 
 - The machine running Patchbay needs no agent: choose its MAC address and its figures appear.
-- Only AMD graphics cards are read (through `/sys`). Without one, the PC face shows the CPU temperature instead.
+- Only AMD graphics cards are read (through `/sys`). Without one, the PC screen shows memory in its place.
 - The fans on the face follow the measured load. They do not show real fan speeds.

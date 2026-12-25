@@ -21,8 +21,8 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 - **Find devices**: ARP table and `nmap` sweep. A device behind an SNMP switch is placed on its port automatically.
 - **Watch a NAS work**: a 2U face with one upright tray per disk. Write and read LEDs, speed, how full each disk is, and a
   plain sentence saying what the NAS is doing.
-- **Watch your computers**: a 2U PC face (load of each core, graphics card, memory, temperatures, fans that spin faster under
-  load) and a mini-PC sitting on its 1U shelf.
+- **Watch your computers**: a 2U PC face with a colour screen (load of each core, graphics card, memory, temperatures) and
+  fans that spin faster under load, and a 1U mini-PC face with LED meters.
 - **Manage a Cisco Catalyst 2960 or C891F router** from its own page: overview and health, connected devices, ports, VLANs, IOS
   commands, running configuration, log.
 - **Serial console in the browser**: works even when the switch has no network. On the C891F face, click the console socket.

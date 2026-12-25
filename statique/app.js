@@ -13,7 +13,7 @@ const NOM_TYPE = { box: 'Box / routeur', pc: 'PC', minipc: 'Mini-PC', nas: 'NAS'
   wifi: 'Borne Wi-Fi', inconnu: 'Inconnu' };
 const NOM_GENRE = { switch: 'Switch', routeur: 'Routeur', box: 'Box internet', parefeu: 'Pare-feu',
   wifi: 'Point d\'accès Wi-Fi', serveur: 'Serveur', ordinateur: 'Ordinateur', autre: 'Autre' };
-const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', cisco891: 'Cisco C891F (routeur)', starlink: 'Starlink', nas2u: 'NAS 2U (disques)', pc2u: 'PC 2U', minipc: 'Mini-PC sur étagère' };
+const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', cisco891: 'Cisco C891F (routeur)', starlink: 'Starlink', nas2u: 'NAS 2U (disques)', pc2u: 'PC 2U', minipc: 'Mini-PC 1U' };
 const GENRE_FACADE = { nas2u: 'serveur', pc2u: 'ordinateur', minipc: 'ordinateur', cisco891: 'routeur', starlink: 'box' };
 // façades Cisco : ports fixes, port du tableau par défaut, et fiche de réglages
 const suite = (n, f) => [...Array(n).keys()].map(f);
@@ -240,14 +240,14 @@ function facadeGenerique(g, eq, Y) {
 }
 
 /* Petit écran LCD rétroéclairé : chiffres à 7 segments (les segments éteints restent un peu visibles) */
-const LCD_ENCRE = '#0f1a20';
+const LCD_ENCRE = '#0f1a20', LCD_BLEU = { encre: '#eaf5ff', fond: 'url(#g-lcd-bleu)' };
 const SEGMENTS = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
-function chiffre7(g, x, y) {
+function chiffre7(g, x, y, encre) {
   const w = 15, m = 13, e = 1.7;    // largeur, demi-hauteur, demi-épaisseur
   const hz = v => `M1.6,${v} l${e},${-e} H${w - 1.6 - e} l${e},${e} l${-e},${e} H${1.6 + e} Z`;
   const vt = (u, v) => `M${u},${v + 1.6} l${e},${e} V${v + m - 1.6 - e} l${-e},${e} l${-e},${-e} V${v + 1.6 + e} Z`;
   const formes = { a: hz(0), g: hz(m), d: hz(2 * m), f: vt(0, 0), b: vt(w, 0), e: vt(0, m), c: vt(w, m) };
-  const G = el('g', { transform: `translate(${x},${y}) skewX(-6)`, fill: LCD_ENCRE }, g), segs = {};
+  const G = el('g', { transform: `translate(${x},${y}) skewX(-6)`, fill: encre }, g), segs = {};
   for (const k in formes) segs[k] = el('path', { d: formes[k], opacity: .06 }, G);
   const virgule = el('path', { d: `M${w + 3.2},${2 * m - 1} h3 l-2,5.5 h-1.6 Z`, opacity: .06 }, G);
   return (c, v) => {
@@ -256,16 +256,16 @@ function chiffre7(g, x, y) {
     virgule.setAttribute('opacity', v ? .92 : .06);
   };
 }
-function ecranLcd(g, x, y, noms, titreBarres) {     // 3 valeurs et un petit graphe
+function ecranLcd(g, x, y, noms, titreBarres, { encre, fond: retro } = { encre: LCD_ENCRE, fond: 'url(#g-lcd)' }) {     // 3 valeurs et un petit graphe
   const w = 520, hh = 78;
   el('rect', { x, y, width: w, height: hh, rx: 6, fill: '#050505', stroke: '#333', 'stroke-width': 1.2 }, g);
   const E = el('g', { transform: `translate(${x + 7},${y + 7})` }, g), ew = w - 14, eh = hh - 14;
-  const fond = el('rect', { width: ew, height: eh, rx: 2.5, fill: 'url(#g-lcd)' }, E);
+  const fond = el('rect', { width: ew, height: eh, rx: 2.5, fill: retro }, E);
   el('rect', { width: ew, height: eh, rx: 2.5, fill: 'url(#p-lcd)' }, E);
-  const police = { fill: LCD_ENCRE, 'font-family': 'ui-monospace, Consolas, monospace', 'font-weight': 700 };
+  const police = { fill: encre, 'font-family': 'ui-monospace, Consolas, monospace', 'font-weight': 700 };
   const valeur = (px, lib) => {
     txt(E, px, 14, lib, Object.assign({ 'font-size': 9, 'letter-spacing': 1.2, opacity: .8 }, police));
-    const cases = [0, 1, 2].map(i => chiffre7(E, px + 4 + i * 24, 24)), unite = txt(E, px + 78, 50, '', Object.assign({ 'font-size': 11 }, police));
+    const cases = [0, 1, 2].map(i => chiffre7(E, px + 4 + i * 24, 24, encre)), unite = txt(E, px + 78, 50, '', Object.assign({ 'font-size': 11 }, police));
     return (nombre, u) => {      // nombre : « 253 », « 4,4 » ; null = pas de mesure
       const c = [];
       for (const ch of nombre == null ? '---' : nombre) if (ch === ',') c[c.length - 1][1] = true; else c.push([ch, false]);
@@ -275,9 +275,9 @@ function ecranLcd(g, x, y, noms, titreBarres) {     // 3 valeurs et un petit gra
     };
   };
   const cases3 = noms.map((n, i) => valeur(14 + i * 132, n));
-  el('path', { d: `M136,9 V${eh - 9} M268,9 V${eh - 9} M392,9 V${eh - 9}`, stroke: LCD_ENCRE, opacity: .22 }, E);
+  el('path', { d: `M136,9 V${eh - 9} M268,9 V${eh - 9} M392,9 V${eh - 9}`, stroke: encre, opacity: .22 }, E);
   txt(E, 402, 14, titreBarres, Object.assign({ 'font-size': 9, 'letter-spacing': 1, opacity: .8 }, police));
-  const barres = [...Array(30).keys()].map(i => el('rect', { x: 402 + i * 3.1, width: 2.2, fill: LCD_ENCRE, opacity: .8 }, E));
+  const barres = [...Array(30).keys()].map(i => el('rect', { x: 402 + i * 3.1, width: 2.2, fill: encre, opacity: .8 }, E));
   return (valeurs, pts, ok) => {      // valeurs : textes « 253 Mb/s » (ou [null, unité] sans mesure)
     valeurs.forEach((v, i) => { const [a, b] = Array.isArray(v) ? v : v.split(' '); cases3[i](a && a.replace(',', '').length > 3 ? '999' : a, b); });
     fond.setAttribute('opacity', ok ? 1 : .45);          // rétroéclairage baissé quand la source ne répond pas
@@ -357,7 +357,7 @@ function facadeNas(g, eq, Y) {
   txt(deco, 50, Y + 62, coupe(['Stockage réseau', eq.modele].filter(Boolean).join(' · '), 60), { fill: '#8a919b', 'font-size': 11.5 });
   const pwr = el('circle', { cx: 56, cy: Y + 83, r: 4.2, fill: C_LED_OFF }, deco);
   const activite = txt(deco, 68, Y + 87, '', { fill: '#d5dde5', 'font-size': 13 });
-  const lcd = ecranLcd(deco, 46, Y + 106, ['ÉCRITURE', 'LECTURE', 'REMPLI'], 'ÉCR. 30 S');
+  const lcd = ecranLcd(deco, 46, Y + 106, ['ÉCRITURE', 'LECTURE', 'REMPLI'], 'ÉCR. 30 S', LCD_BLEU);
   const x0 = 600, large = 770, n = N.baies, pas = Math.min(96, large / n), bw = pas - 7, bh = H - 26, y = Y + 13;
   const dep = x0 + (large - pas * n) / 2;
   el('rect', { x: dep - 8, y: y - 6, width: pas * n + 9, height: bh + 12, rx: 4, fill: '#08090b', stroke: '#000' }, g);
@@ -406,95 +406,126 @@ function ventilateur(g, cx, cy, r, coul) {
     const a = i / n * 2 * Math.PI, p = (ray, da) => `${(ray * Math.cos(a + da)).toFixed(1)},${(ray * Math.sin(a + da)).toFixed(1)}`;
     d += `M${p(R * .25, 0)} Q${p(R * .7, -.05)} ${p(R, .32)} L${p(R, .72)} Q${p(R * .65, .42)} ${p(R * .25, .45)} Z `;
   }
+  for (const [a, o] of [[-14, .22], [-7, .45]]) el('path', { d, fill: '#2b323b', opacity: o, transform: `rotate(${a})` }, G);      // traînée
   el('path', { d, fill: '#2b323b', stroke: '#434d58', 'stroke-width': .8 }, G);
   el('circle', { r: R * .28, fill: '#1a1f25', stroke: '#434d58' }, G);
   return { G, cx, cy, a: Math.random() * 360 };
 }
-const libMemoire = v => octets(v).replace(/^(\S+) (.)o$/, '$1 $2o');
+// la mémoire vive se compte en puissances de 2 : une barrette de 16 Go doit s'afficher 16
+const libMemoire = v => octets(v * 1e9 / 2 ** 30).replace(/^(\S+) (.)o$/, '$1 $2o');
 
-/* PC 2U : deux ventilateurs, une barre par cœur logique, la carte graphique derrière une vitre */
+/* PC 2U : deux ventilateurs et un grand écran couleur qui réunit toutes les mesures */
 function facadePc(g, eq, Y) {
-  const H = 212, s = eq.systeme, nb = s ? s.coeurs.length : 8, C = COULEUR.pc;
+  const H = 212, s = eq.systeme;
   oreilles(g, Y, H);
   el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: 'url(#g-simple)', stroke: '#0c0d10', 'stroke-width': 1.5, class: 'fond-rack' }, g);
   const deco = el('g', { 'pointer-events': 'none' }, g);
   el('rect', { x: 32, y: Y + 4, width: W - 64, height: 3, rx: 1.5, fill: '#fff', opacity: .05 }, deco);
-  txt(deco, 50, Y + 42, coupe(eq.nom, 22), { fill: '#e6eaee', 'font-size': 22, 'font-weight': 700 });
-  txt(deco, 50, Y + 62, coupe([eq.modele, s && s.processeur].filter(Boolean).join(' · ') || 'Ordinateur', 60), { fill: '#8a919b', 'font-size': 11.5 });
+  txt(deco, 50, Y + 42, coupe(eq.nom, 18), { fill: '#e6eaee', 'font-size': 22, 'font-weight': 700 });
+  txt(deco, 50, Y + 62, coupe([eq.modele, s && s.processeur].filter(Boolean).join(' · ') || 'Ordinateur', 38), { fill: '#8a919b', 'font-size': 11.5 });
   const pwr = el('circle', { cx: 56, cy: Y + 83, r: 4.2, fill: C_LED_OFF }, deco), phrase = txt(deco, 68, Y + 87, '', { fill: '#d5dde5', 'font-size': 13 });
-  const lcd = ecranLcd(deco, 46, Y + 106, ['PROCESSEUR', s && !s.carte ? 'TEMP.' : 'GRAPHIQUE', 'MÉMOIRE'], 'PROC. 30 S');
-  // ventilateurs
-  el('rect', { x: 600, y: Y + 13, width: 340, height: H - 26, rx: 6, fill: '#101317', stroke: '#000' }, deco);
-  const vents = [688, 852].map(cx => ventilateur(deco, cx, Y + H / 2, 76, C));
-  // vitre : cœurs et carte graphique
-  el('rect', { x: 954, y: Y + 13, width: 416, height: H - 26, rx: 6, fill: '#07090c', stroke: '#39414b', 'stroke-width': 1.5 }, deco);
-  txt(deco, 972, Y + 33, `CŒURS (${nb})`, { fill: '#8a919b', 'font-size': 9.5, 'font-weight': 700, 'letter-spacing': 1 });
-  const zone = 172, pas = zone / nb, lb = Math.max(1.5, Math.min(16, pas - 2.5)), haut = 128, yb = Y + 42, barres = [];
-  for (let i = 0; i < nb; i++) {
-    const x = 972 + i * pas;
-    el('rect', { x, y: yb, width: lb, height: haut, rx: 1.5, fill: '#141920' }, deco);
-    barres.push(el('rect', { x, y: yb + haut, width: lb, height: 0, rx: 1.5, fill: C }, deco));
-  }
-  const tcpu = txt(deco, 972, Y + 187, '', { fill: '#aab4bf', 'font-size': 11 });
-  let carte = null;
-  if (!s || s.carte) {
-    txt(deco, 1168, Y + 33, 'CARTE GRAPHIQUE', { fill: '#8a919b', 'font-size': 9.5, 'font-weight': 700, 'letter-spacing': 1 });
-    el('rect', { x: 1168, y: Y + 46, width: 186, height: 76, rx: 6, fill: '#1d2229', stroke: '#4b545f', 'stroke-width': 1.2 }, deco);
-    el('rect', { x: 1168, y: Y + 46, width: 186, height: 3, rx: 1.5, fill: C, opacity: .6 }, deco);
-    for (let i = 0; i < 14; i++) el('rect', { x: 1190 + i * 8, y: Y + 122, width: 5, height: 5, fill: '#a8893c', opacity: .7 }, deco);
-    vents.push(...[1214, 1308].map(cx => Object.assign(ventilateur(deco, cx, Y + 85, 32), { gpu: true })));
-    const jauge = (y, lib) => {
-      txt(deco, 1168, y, lib, { fill: '#8a919b', 'font-size': 10 });
-      el('rect', { x: 1206, y: y - 7, width: 90, height: 6, rx: 3, fill: '#141920' }, deco);
-      return [el('rect', { x: 1206, y: y - 7, width: 0, height: 6, rx: 3, fill: C }, deco), txt(deco, 1354, y, '', { fill: '#d5dde5', 'font-size': 10.5, 'text-anchor': 'end' })];
-    };
-    carte = { charge: jauge(Y + 148, 'Charge'), vram: jauge(Y + 167, 'VRAM'), temp: txt(deco, 1168, Y + 187, '', { fill: '#aab4bf', 'font-size': 11 }) };
-  }
+  el('rect', { x: 298, y: Y + 13, width: 340, height: H - 26, rx: 6, fill: '#101317', stroke: '#000' }, deco);
+  const vents = [386, 550].map(cx => ventilateur(deco, cx, Y + H / 2, 76, COULEUR.pc));
+  const ecran = ecranCouleur(deco, 652, Y + 13, 718, H - 26, eq);
   const { ports } = grillePorts(g, eq, Y, H, { etiquette: id => 'LAN ' + id });
-  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, lcd, vents, barres, tcpu, carte, yb, haut } };
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, vents, ecran } };
 }
 
-/* Mini-PC : le petit boîtier posé sur une étagère 1U perforée */
+/* Écran couleur : cadrans, cœurs, courbe des 30 dernières secondes et mémoire */
+const EC = { cpu: '#a08cff', gpu: '#3fd8ff', mem: '#4fe0b0', fond: '#171d29', gris: '#8794a8', texte: '#eef3fa' };
+function ecranCouleur(g, x, y, w, hh, eq) {
+  const s = eq.systeme, avecCarte = !s || !!s.carte, nb = s ? s.coeurs.length : 8;
+  el('rect', { x, y, width: w, height: hh, rx: 7, fill: '#020305', stroke: '#39414b', 'stroke-width': 1.5 }, g);
+  const E = el('g', { transform: `translate(${x},${y})` }, g);
+  el('rect', { x: 6, y: 6, width: w - 12, height: hh - 12, rx: 4, fill: 'url(#g-ecran)' }, E);
+  const titre = (px, py, t) => txt(E, px, py, t, { fill: EC.gris, 'font-size': 10, 'font-weight': 700, 'letter-spacing': 1.1 });
+  const cadran = (cx, nom, coul) => {
+    const r = 50, cy = 96, tour = 2 * Math.PI * r, arc = .75 * tour, base = { cx, cy, r, fill: 'none', 'stroke-width': 9, 'stroke-linecap': 'round', transform: `rotate(135 ${cx} ${cy})` };
+    titre(cx, 27, nom).setAttribute('text-anchor', 'middle');
+    el('circle', Object.assign({ stroke: EC.fond, 'stroke-dasharray': `${arc} ${tour}` }, base), E);
+    const a = el('circle', Object.assign({ stroke: coul, 'stroke-dasharray': `0 ${tour}`, class: 'jauge' }, base), E);
+    const v = txt(E, cx, cy + 9, '', { fill: EC.texte, 'font-size': 27, 'font-weight': 700, 'text-anchor': 'middle' });
+    const t = txt(E, cx, cy + 50, '', { fill: EC.texte, 'font-size': 14, 'font-weight': 600, 'text-anchor': 'middle' });
+    return (p, bas) => {
+      a.setAttribute('stroke-dasharray', `${(p || 0) / 100 * arc} ${tour}`); a.setAttribute('stroke', chaleur(p, coul)); a.setAttribute('opacity', p > 0 ? 1 : 0);
+      v.textContent = p == null ? '--' : Math.round(p) + ' %'; t.textContent = bas;
+    };
+  };
+  const cpu = cadran(78, 'PROCESSEUR', EC.cpu), droite = cadran(494, avecCarte ? 'GRAPHIQUE' : 'MÉMOIRE', avecCarte ? EC.gpu : EC.mem);
+  // cœurs
+  const x0 = 160, large = 248, pas = large / nb, lb = Math.max(1.5, Math.min(18, pas - 3)), haut = 56, yb = 36, barres = [];
+  titre(x0, 27, `CŒURS (${nb})`);
+  for (let i = 0; i < nb; i++) {
+    el('rect', { x: x0 + i * pas, y: yb, width: lb, height: haut, rx: 1.5, fill: EC.fond }, E);
+    barres.push(el('rect', { x: x0 + i * pas, y: yb + haut, width: lb, height: 0, rx: 1.5 }, E));
+  }
+  // courbe
+  const cy0 = 170, ch = 48;
+  titre(x0, 114, 'CHARGE, 30 DERNIÈRES S');
+  el('path', { d: `M${x0},${cy0} h${large} M${x0},${cy0 - ch / 2} h${large} M${x0},${cy0 - ch} h${large}`, stroke: EC.fond, 'stroke-width': 1 }, E);
+  const aire = el('path', { fill: EC.cpu, opacity: .22 }, E), ligne = el('path', { fill: 'none', stroke: EC.cpu, 'stroke-width': 2, 'stroke-linejoin': 'round' }, E);
+  // mémoire
+  const jauge = (py, nom, coul) => {
+    titre(572, py, nom);
+    const v = txt(E, 572, py + 21, '', { fill: EC.texte, 'font-size': 16, 'font-weight': 700 });
+    el('rect', { x: 572, y: py + 30, width: 128, height: 8, rx: 4, fill: EC.fond }, E);
+    const b = el('rect', { x: 572, y: py + 30, width: 0, height: 8, rx: 4, fill: coul }, E);
+    return m => { const p = m && m[1] ? m[0] / m[1] : 0; b.setAttribute('width', 128 * p); b.setAttribute('fill', chaleur(p * 100, coul)); v.textContent = m ? `${libMemoire(m[0])} / ${libMemoire(m[1])}` : '--'; };
+  };
+  const ram = jauge(avecCarte ? 44 : 76, 'MÉMOIRE', EC.mem), vram = avecCarte ? jauge(112, 'MÉMOIRE GRAPHIQUE', EC.gpu) : null;
+  return (m, pts) => {
+    const c = m && m.carte, deg = v => v == null ? '' : v + ' °C';
+    E.setAttribute('opacity', m ? 1 : .4);
+    cpu(m ? m.cpu : null, deg(m && m.temp));
+    if (avecCarte) droite(c ? c.charge : null, deg(c && c.temp)); else droite(m && m.ram[1] ? 100 * m.ram[0] / m.ram[1] : null, '');
+    ram(m && m.ram);
+    if (vram) vram(c && c.vram);
+    barres.forEach((b, i) => { const v = m ? m.coeurs[i] || 0 : 0, t = v / 100 * haut; b.setAttribute('y', yb + haut - t); b.setAttribute('height', t); b.setAttribute('fill', chaleur(v, EC.cpu)); });
+    const L = pts.slice(-30), d = L.map((v, i) => `${(x0 + large - (L.length - 1 - i) * large / 29).toFixed(1)},${(cy0 - v / 100 * ch).toFixed(1)}`);
+    ligne.setAttribute('d', d.length > 1 ? 'M' + d.join(' L') : '');
+    aire.setAttribute('d', d.length > 1 ? `M${d[0].split(',')[0]},${cy0} L${d.join(' L')} L${x0 + large},${cy0} Z` : '');
+  };
+}
+
+/* Mini-PC 1U : façade bleu pétrole, trois rampes de LED */
 function facadeMiniPc(g, eq, Y) {
-  const H = 104, C = COULEUR.minipc;
-  oreilles(g, Y, H);
-  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: '#0b0e12', stroke: '#0c0d10', 'stroke-width': 1.5, class: 'fond-rack' }, g);
+  const H = 104, s = eq.systeme;
+  oreilles(g, Y, H, '#173b40');
+  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: 'url(#g-petrole)', stroke: '#0a1719', 'stroke-width': 1.5, class: 'fond-rack' }, g);
   const deco = el('g', { 'pointer-events': 'none' }, g);
-  el('rect', { x: 27, y: Y + H - 15, width: W - 54, height: 14, rx: 2, fill: 'url(#g-simple)' }, deco);        // rebord de l'étagère
-  el('rect', { x: 40, y: Y + H - 12, width: W - 80, height: 8, fill: 'url(#p-trous)', opacity: .9 }, deco);
-  txt(deco, 50, Y + 36, coupe(eq.nom, 22), { fill: '#e6eaee', 'font-size': 19, 'font-weight': 700 });
-  txt(deco, 50, Y + 54, coupe([eq.modele, eq.systeme && eq.systeme.processeur].filter(Boolean).join(' · ') || 'Mini-PC', 40), { fill: '#8a919b', 'font-size': 11 });
-  const phrase = txt(deco, 50, Y + 75, '', { fill: '#bdc6cf', 'font-size': 11.5 });
-  // le boîtier : bouton, USB, HDMI, ailettes
-  el('ellipse', { cx: 565, cy: Y + H - 15, rx: 135, ry: 4, fill: '#000', opacity: .6 }, deco);
-  el('rect', { x: 440, y: Y + 24, width: 250, height: 62, rx: 9, fill: 'url(#g-tiroir)', stroke: '#4b545f', 'stroke-width': 1.2 }, deco);
-  el('rect', { x: 446, y: Y + 28, width: 238, height: 2, rx: 1, fill: '#fff', opacity: .09 }, deco);
-  el('circle', { cx: 466, cy: Y + 55, r: 9, fill: '#12161b', stroke: '#5b6672', 'stroke-width': 1.2 }, deco);
-  const pwr = el('circle', { cx: 466, cy: Y + 55, r: 3.4, fill: C_LED_OFF }, deco);
-  for (const x of [494, 524]) { el('rect', { x, y: Y + 49, width: 22, height: 12, rx: 1.5, fill: '#06080a', stroke: '#6b7683', 'stroke-width': 1 }, deco); el('rect', { x: x + 3, y: Y + 51, width: 16, height: 4, fill: '#2d6fb5' }, deco); }
-  el('path', { d: `M556,${Y + 49} h28 v7 l-4,5 h-20 l-4,-5 Z`, fill: '#06080a', stroke: '#6b7683', 'stroke-width': 1 }, deco);
-  for (let i = 0; i < 9; i++) el('rect', { x: 604 + i * 8, y: Y + 40, width: 3.5, height: 30, rx: 1.7, fill: '#0c0f13' }, deco);
-  for (const x of [462, 652]) el('rect', { x, y: Y + 86, width: 16, height: 3.5, rx: 1, fill: '#050608' }, deco);
-  const lcd = ecranLcd(deco, 780, Y + 7, ['PROCESSEUR', 'TEMP.', 'MÉMOIRE'], 'PROC. 30 S');
-  const { ports } = grillePorts(g, eq, Y - 8, H, { etiquette: id => 'LAN ' + id });
-  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, lcd } };
+  el('rect', { x: 32, y: Y + 4, width: W - 64, height: 3, rx: 1.5, fill: '#fff', opacity: .08 }, deco);
+  txt(deco, 50, Y + 38, coupe(eq.nom, 22), { fill: '#eaf6f5', 'font-size': 19, 'font-weight': 700 });
+  txt(deco, 50, Y + 57, coupe([eq.modele, s && s.processeur].filter(Boolean).join(' · ') || 'Mini-PC', 40), { fill: '#9fc0c0', 'font-size': 11 });
+  const pwr = el('circle', { cx: 55, cy: Y + 78, r: 4.2, fill: C_LED_OFF }, deco), phrase = txt(deco, 67, Y + 82, '', { fill: '#d3e6e5', 'font-size': 11.5 });
+  el('rect', { x: 424, y: Y + 22, width: 300, height: 60, rx: 3, fill: 'url(#p-trous)' }, deco);
+  // rampes de LED : verte, puis orange, puis rouge
+  const x = 756, w = 440, n = 30;
+  el('rect', { x, y: Y + 13, width: w, height: 78, rx: 5, fill: '#050908', stroke: '#0a1719', 'stroke-width': 1.5 }, deco);
+  const rampes = ['PROC.', 'TEMP.', 'MÉM.'].map((nom, k) => {
+    const y = Y + 23 + k * 22;
+    txt(deco, x + 14, y + 11, nom, { fill: '#8fb0ac', 'font-size': 10.5, 'font-weight': 700, 'letter-spacing': .8 });
+    const leds = [...Array(n).keys()].map(i => el('rect', { x: x + 64 + i * 10, y, width: 7, height: 13, rx: 1.2 }, deco));
+    const v = txt(deco, x + w - 14, y + 12, '', { fill: '#dff5ee', 'font-size': 13, 'font-weight': 700, 'text-anchor': 'end' });
+    return (p, lib) => {
+      leds.forEach((l, i) => { l.setAttribute('fill', i >= n * .9 ? '#ff5a5a' : i >= n * .7 ? '#ffc04d' : '#3dff9a'); l.setAttribute('opacity', p > 0 && i < Math.max(1, Math.round(p / 100 * n)) ? 1 : .1); });
+      v.textContent = lib;
+    };
+  });
+  const { ports } = grillePorts(g, eq, Y, H, { etiquette: id => 'LAN ' + id });
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, rampes } };
 }
 const chaleur = (v, C) => v > 90 ? '#ff5a5a' : v > 70 ? '#ffc04d' : C;
 function majMachine(e, f) {
   const k = f.machine, s = e.systeme, vivant = e.etat === 'en ligne' || e.etat === 'présent';
   k.pwr.setAttribute('fill', vivant ? C_VERT : C_LED_OFF);
   k.pwr.setAttribute('filter', vivant ? 'url(#f-lueur)' : '');
-  const pct = v => v != null ? Math.round(v) + ' %' : [null, '%'], deg = v => v != null ? v + ' °C' : [null, '°C'], ram = s && s.ram[1] ? 100 * s.ram[0] / s.ram[1] : null;
-  k.lcd([pct(s && s.cpu), e.style === 'minipc' || (s && !s.carte) ? deg(s && s.temp) : pct(s && s.carte && s.carte.charge), pct(ram)], (NAS_PTS[e.id] || []).map(p => p || 0), !!s);
-  k.phrase.textContent = !vivant ? 'Éteint ou injoignable' : !s ? 'Mesures absentes : lance agent.py --systeme' : e.tableau ? 'Fait tourner ce tableau · allumé ' + duree(s.allume) : 'Allumé depuis ' + duree(s.allume);
-  for (const v of k.vents || []) v.tours = s ? .08 + (v.gpu ? s.carte ? s.carte.charge : 0 : s.cpu) / 100 * 1.4 : 0;
-  if (!k.barres) return;
-  k.barres.forEach((b, i) => { const c = s ? s.coeurs[i] || 0 : 0, t = c / 100 * k.haut; b.setAttribute('y', k.yb + k.haut - t); b.setAttribute('height', t); b.setAttribute('fill', chaleur(c, COULEUR.pc)); });
-  k.tcpu.textContent = s && s.temp != null ? `Processeur ${s.temp} °C` : '';
-  if (k.carte && s && s.carte) {
-    const c = s.carte, v = c.vram[1] ? 100 * c.vram[0] / c.vram[1] : 0;
-    for (const [[barre, t], p, lib] of [[k.carte.charge, c.charge, c.charge + ' %'], [k.carte.vram, v, libMemoire(c.vram[0])]]) { barre.setAttribute('width', p * .9); barre.setAttribute('fill', chaleur(p, COULEUR.pc)); t.textContent = lib; }
-    k.carte.temp.textContent = c.temp != null ? `Carte ${c.temp} °C` : '';
+  k.phrase.textContent = !vivant ? 'Éteint ou injoignable' : !s ? (k.ecran ? 'Mesures absentes' : 'Mesures absentes : lance agent.py --systeme') : e.tableau ? 'Fait tourner ce tableau · allumé ' + duree(s.allume) : 'Allumé depuis ' + duree(s.allume);
+  // au-delà de 3 tours/s, les 9 pales sembleraient tourner à l'envers sur un écran à 60 images/s
+  for (const v of k.vents || []) v.tours = s ? 1.6 + s.cpu / 100 * 1.3 : 0;
+  if (k.ecran) k.ecran(s, NAS_PTS[e.id] || []);
+  if (k.rampes) {
+    const ram = s && s.ram[1] ? 100 * s.ram[0] / s.ram[1] : null, pct = v => v == null ? '--' : Math.round(v) + ' %';
+    k.rampes[0](s && s.cpu, pct(s && s.cpu)); k.rampes[1](s && s.temp, s && s.temp != null ? s.temp + ' °C' : '--'); k.rampes[2](ram, pct(ram));
   }
 }
 const total = (L, k) => L.some(d => d[k] != null) ? L.reduce((s, d) => s + (d[k] || 0), 0) : null;
@@ -683,7 +714,7 @@ function goulotte(g, x, y, w, hh) {
 
 /* ------------------------------------------------------------------ racks : bouton Éditer, déplacement à la souris */
 function boutonEditer(g, e, f) {
-  const [x, y] = { cisco2960: [238, 28], cisco891: [306, 40], starlink: [400, 40], nas2u: [502, 28], pc2u: [502, 28], minipc: [330, 22] }[e.style] || [274, f.h - 35];
+  const [x, y] = { cisco2960: [238, 28], cisco891: [306, 40], starlink: [400, 40], nas2u: [502, 28], pc2u: [50, 162], minipc: [330, 24] }[e.style] || [274, f.h - 35];
   const B = el('g', { class: 'b-editer', transform: `translate(${x},${y})` }, g);
   el('rect', { width: 64, height: 21, rx: 5 }, B);
   txt(B, 32, 14.5, 'Éditer', { 'font-size': 11.5, 'text-anchor': 'middle' });

@@ -259,3 +259,6 @@ label.case { display: inline-flex; align-items: center; gap: 6px; color: var(--d
 .v-barre .stats { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 @media (max-width: 1750px) { .v-barre .aide { display: none; } }
 .r-facade.court .r-rangees:first-child .r-rangee { grid-template-columns: repeat(8, minmax(60px, 110px)); }
+
+/* cadrans de l'écran du PC */
+.jauge { transition: stroke-dasharray .8s ease-out; }
