@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 DOSSIER = tempfile.mkdtemp()
 os.environ["RESEAU_DONNEES"] = DOSSIER
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import agent      # noqa: E402
 import cisco      # noqa: E402
 import serveur    # noqa: E402
 
@@ -78,6 +79,60 @@ class Topologie(unittest.TestCase):
         for faux in (["petit", "cisco"], ["petit", "petit", "cisco"], ["petit", "starlink", "x"]):
             self.assertEqual(self.post("/api/equipement", {"action": "ordonner", "ordre": faux})[0], 400)
         self.assertEqual([e["id"] for e in self.cfg.d["equipements"]], ["petit", "starlink", "cisco"])
+
+    def test_routeur_et_nas(self):
+        self.cfg.d["equipements"] = [e for e in self.cfg.d["equipements"] if e["id"] != "cisco"]
+        mac = "02:00:00:00:00:09"
+        self.assertTrue(self.post("/api/equipement", {"action": "creer", "nom": "Routeur", "style": "cisco891", "gere": True,
+                                                      "mac": "02:00:00:00:00:08", "snmp": {"hote": "192.0.2.8"}})[1]["ok"])
+        self.assertEqual(self.post("/api/equipement", {"action": "creer", "nom": "N", "style": "nas2u", "ports": 9})[0], 400)
+        self.assertTrue(self.post("/api/equipement", {"action": "creer", "nom": "Stock", "style": "nas2u", "ports": 1, "baies": 4, "mac": mac})[1]["ok"])
+        self.assertTrue(self.post("/api/cable", {"action": "creer", "a": ["routeur", "Gi2"], "b": ["stock", "1"]})[1]["ok"])
+        self.assertEqual(self.cfg.cisco()["id"], "routeur")
+        disque = {"nom": "d1", "taille": 1000, "total": 900, "libre": 450, "lu": 0, "ecrit": 0}
+        serveur.recevoir_agent(self.E, {"mac": mac, "rx": 0, "tx": 0, "vitesse": 1000, "disques": [disque, dict(disque, nom="d2")]}, "192.0.2.9")
+        for d in self.E.disques[mac].values():       # recule l'horloge d'une seconde plutôt que d'attendre
+            d["debit"].prec = (d["debit"].prec[0] - 1, 0, 0)
+        self.E.debits[mac].prec = (self.E.debits[mac].prec[0] - 1, 0, 0)
+        serveur.recevoir_agent(self.E, {"mac": mac, "rx": 9e7, "tx": 0, "vitesse": 1000, "disques": [dict(disque, ecrit=8e7), dict(disque, nom="d2")]}, "192.0.2.9")
+        s = serveur.construire(self.E)
+        self.assertNotIn(mac, s["appareils"])
+        nas = next(e for e in s["equipements"] if e["id"] == "stock")
+        self.assertEqual((nas["etat"], nas["nas"]["baies"], nas["nas"]["activite"]), ("en ligne", 4, "Reçoit des fichiers → d1"))
+        self.assertAlmostEqual(nas["nas"]["disques"][0]["ecriture"], 8e7, delta=2e6)
+        self.assertGreater(nas["ports"][0]["depuis"], 6e8)                              # entrant dans la prise du NAS
+        self.assertGreater(s["cables"][-1]["ab"], 6e8)                                  # du routeur vers le NAS
+
+    def test_activite(self):
+        d = lambda nom, e, l: {"nom": nom, "ecriture": e, "lecture": l}
+        A = serveur.activite_nas
+        self.assertEqual(A([d("d1", 0, 0), d("d2", None, None)], 0, 0), "Au repos")
+        self.assertEqual(A([d("d1", 2e5, 0), d("d4", 0, 0)], 1e8, 0), "Reçoit des données, encore en mémoire")
+        self.assertEqual(A([d("d1", 2e5, 0), d("d4", 8e7, 0)], 1e8, 0), "Reçoit des fichiers → d4")
+        self.assertEqual(A([d("d1", 0, 9e7)], 0, 1e8), "Envoie des fichiers ← d1")
+        self.assertEqual(A([d("d1", 0, 9e7), d("d2", 9e7, 0)], 0, 0), "Travail interne : lit d1, écrit d2")
+
+    def test_suivre_une_mac_demande_la_session(self):
+        self.cfg.d["admin"] = {"sel": "00", "hash": "00"}
+        self.assertEqual(self.post("/api/equipement", {"action": "modifier", "id": "cisco", "mac": "02:00:00:00:00:66"})[0], 401)
+
+    def test_disques_refuses(self):
+        for faux in ([{"nom": "<b>"}], [{"nom": "d1", "lu": "x"}], [{}]):
+            with self.assertRaises((ValueError, KeyError)):
+                serveur.lire_disques(faux)
+
+    def test_paquet_agent(self):
+        m = {"tableau": "agent", "disques": [{"nom": f"d{i}", "modele": "x" * 20, "taille": 10**13, "lu": 10**15, "ecrit": 10**15} for i in range(30)]}
+        b = agent.paquet(m)
+        self.assertLessEqual(len(b), agent.TAILLE_MAX)
+        self.assertGreater(len(json.loads(b)["disques"]), 8)
+
+    def test_lecture_c891f(self):
+        self.assertEqual([cisco.nom_court(cisco.nom_long(p)) for p in cisco.MODELES["cisco891"]["ports"]], cisco.MODELES["cisco891"]["ports"])
+        env = cisco.lire_env(" Board Temperature : normal.\n\n Internal Power Supply  Type: DC\n Internal Power Supply  12V Output Status: Normal\n"
+                             "REAL TIME CLOCK BATTERY STATUS\n====\n Battery OK (checked at power up)")
+        self.assertEqual(env, ["Board Temperature is OK", "Power Supply 12V is OK", "Clock battery is OK"])
+        self.assertEqual(cisco.lire_env("FAN is OK\nRPS is NOT PRESENT"), ["FAN is OK", "RPS is NOT PRESENT"])
 
     def test_autre_site_bloque(self):
         self.assertEqual(self.post("/api/equipement", {"action": "supprimer", "id": "petit"}, "text/plain")[0], 415)

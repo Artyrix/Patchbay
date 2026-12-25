@@ -18,7 +18,11 @@ async function api(url, corps) {
   return j;
 }
 const $r = id => document.getElementById(id);
-const ciscoSnap = () => S.snap && S.snap.equipements.find(e => e.style === 'cisco2960');
+const ciscoSnap = () => S.snap && S.snap.equipements.find(e => CISCOS[e.style]);
+/* port qui mène à la box (ou, à défaut, le premier port gigabit) */
+function portMontant(eq) {
+  return eq.ports.find(p => p.cable && eqDe(p.cable.vers[0])?.genre === 'box') || eq.ports.find(p => p.id.startsWith('Gi'));
+}
 function quiSurPort(sp) {
   if (sp.cable) return 'câble → ' + nomPort(sp.cable.vers);
   const noms = sp.appareils.map(m => S.snap.appareils[m]?.nom || m).join(', ');
@@ -32,6 +36,7 @@ async function ouvrirReglages(onglet, port) {
   $r('reglages').hidden = false;
   try { R.connecte = (await (await fetch('/api/session')).json()).connecte; } catch { R.connecte = false; }
   const eq = ciscoSnap();
+  if (eq && !eq.ports.some(p => p.id === R.port)) R.port = eq.ports[0].id;
   if (eq && !R.pts.length) historique('eq/' + eq.id).then(p => { R.pts = p.concat(R.pts); });
   rendreReglages();
   if (R.connecte && !R.etat) chargerEtat();
@@ -71,7 +76,7 @@ function rendreReglages() {
     mdp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
     box.replaceChildren(h('div', { class: 'r-barre' }, h('div', { class: 'r-titre' }, h('small', null, 'CISCO'), nom), h('div', { class: 'r-esp' }),
       h('button', { class: 'r-fermer', onclick: fermerReglages, title: 'Retour à la baie (Échap)' }, '×')),
-    h('div', { class: 'r-login' }, h('h3', null, 'Accès à la fiche du switch'),
+    h('div', { class: 'r-login' }, h('h3', null, 'Accès à la fiche Cisco'),
       h('p', null, 'Mot de passe d\'administration du tableau.'), mdp, h('button', { onclick: go }, 'Entrer'), msg));
     setTimeout(() => mdp.focus(), 30);
     return;
@@ -143,7 +148,7 @@ function page_apercu(corps) {
   const eq = ciscoSnap();
   const tuileStat = (lib, cls) => { const b = h('b', { class: cls || '' }, '—'); return [h('div', { class: 'r-stat' }, h('small', null, lib), b), b]; };
   const [t1, v1] = tuileStat('Ports actifs'), [t2, v2] = tuileStat('Appareils vus'), [t3, v3] = tuileStat('↓ sortant (total)', 'v'),
-    [t4, v4] = tuileStat('↑ entrant (total)', 'd'), [t5, v5] = tuileStat('Lien montant Gi0/1');
+    [t4, v4] = tuileStat('↑ entrant (total)', 'd'), [t5, v5] = tuileStat('Lien montant ' + (eq ? portMontant(eq).id : ''));
   const cv = h('canvas', { class: 'r-graphe' });
   const bande = h('div', { class: 'r-stats' }, t1, t2, t3, t4, t5, h('div', { class: 'r-stat r-stat-graphe' }, h('small', null, 'Trafic du switch, 15 min'), cv));
   const sous = h('div', { class: 'r-apercu-bas' });
@@ -156,7 +161,7 @@ function page_apercu(corps) {
     v1.textContent = `${e.actifs} / ${e.ports.length}`;
     v2.textContent = vus.size;
     v3.textContent = debit(e.total.vers); v4.textContent = debit(e.total.depuis);
-    const g = e.ports.find(p => p.id === 'Gi0/1');
+    const g = portMontant(e);
     v5.textContent = g && g.lien ? (g.vitesse ? g.vitesse + ' Mb/s' : 'actif') : 'coupé';
     graphe(cv, R.pts, 900, false);
   };
@@ -221,13 +226,14 @@ function tuile(p) {
     class: 'r-tuile' + (on ? ' on' : '') + (coupe ? ' off' : '') + (err ? ' err' : '') + (p.admin ? ' admin' : '') + (p.id === R.port ? ' sel' : ''),
     title: `${p.id}${p.description ? ' · ' + p.description : ''}\n${live.etat || '?'}`,
     onclick: () => { R.port = p.id; rendreReglages(); }
-  }, h('b', null, p.id.startsWith('Gi') ? 'G' + p.id.split('/')[1] : p.id.split('/')[1]), h('small', null, p.admin ? 'admin' : sous));
+  }, h('b', null, !p.id.includes('/') ? p.id : p.id.startsWith('Gi') ? 'G' + p.id.split('/')[1] : p.id.split('/')[1]), h('small', null, p.admin ? 'admin' : p.route ? 'WAN' : sous));
   return t;
 }
 function page_ports(corps) {
-  const fa = R.etat.ports.filter(p => p.id.startsWith('Fa')), gi = R.etat.ports.filter(p => p.id.startsWith('Gi'));
-  const haut = fa.filter((_, i) => i % 2 === 0), bas = fa.filter((_, i) => i % 2 === 1);
-  const facade = h('div', { class: 'r-facade' },
+  const court = ciscoSnap()?.style === 'cisco891';      // une rangée de 8, puis les ports WAN
+  const fa = R.etat.ports.filter(p => court ? !p.route : p.id.startsWith('Fa')), gi = R.etat.ports.filter(p => court ? p.route : p.id.startsWith('Gi'));
+  const haut = fa.filter((_, i) => court || i % 2 === 0), bas = fa.filter((_, i) => !court && i % 2 === 1);
+  const facade = h('div', { class: 'r-facade' + (court ? ' court' : '') },
     h('div', { class: 'r-rangees' }, h('div', { class: 'r-rangee' }, ...haut.map(tuile)), h('div', { class: 'r-rangee' }, ...bas.map(tuile))),
     h('div', { class: 'r-rangees r-gi' }, h('div', { class: 'r-rangee' }, ...gi.map(tuile))));
   const leg = h('div', { class: 'r-legende' }, h('span', null, h('i', { class: 'lg on' }), 'lien actif'), h('span', null, h('i', { class: 'lg' }), 'rien de branché'),
@@ -240,7 +246,7 @@ function formePort(p) {
   const ch = {
     description: h('input', { value: p.description || '', maxlength: 60, placeholder: 'ex. NAS, salon, imprimante…' }),
     actif: h('input', { type: 'checkbox' }),
-    mode: h('select', null, h('option', { value: 'access' }, 'Accès : un seul VLAN (appareil)'), h('option', { value: 'trunk' }, 'Trunk : plusieurs VLAN (autre switch, serveur)'), h('option', { value: 'auto' }, 'Automatique (DTP, défaut Cisco)')),
+    mode: h('select', null, h('option', { value: 'access' }, 'Accès : un seul VLAN (appareil)'), h('option', { value: 'trunk' }, 'Trunk : plusieurs VLAN (autre switch, serveur)'), R.etat.modes.includes('auto') ? h('option', { value: 'auto' }, 'Automatique (DTP, défaut Cisco)') : null),
     vlan: h('select', null, ...vlansOptions(p.vlan)),
     natif: h('select', null, ...vlansOptions(p.natif)),
     autorises: h('input', { value: p.autorises === 'all' ? 'tous' : p.autorises, placeholder: 'tous, ou 1,99,10-20' }),
@@ -254,12 +260,14 @@ function formePort(p) {
   const zTrunk = [h('label', null, 'VLAN natif (non étiqueté)', ch.natif), h('label', null, 'VLAN autorisés', ch.autorises)];
   const majMode = () => { zAcces.hidden = ch.mode.value !== 'access'; zTrunk.forEach(z => { z.hidden = ch.mode.value !== 'trunk'; }); };
   ch.mode.addEventListener('change', majMode); majMode();
+  if (!R.etat.bpduguard) ch.bpduguard.disabled = true;
+  if (p.route) { zAcces.hidden = true; zTrunk.forEach(z => { z.hidden = true; }); for (const k of ['mode', 'portfast', 'bpduguard']) ch[k].disabled = true; }
   if (p.admin) for (const k in ch) if (k !== 'description') ch[k].disabled = true;
   const msg = h('div', { class: 'r-msg' });
   const btn = h('button', { class: 'principal', onclick: async () => {
     const v = { port: p.id }; for (const k in ch) v[k] = ch[k].type === 'checkbox' ? ch[k].checked : ch[k].value;
-    if (p.id === 'Gi0/1' && (!v.actif || v.mode !== p.mode || +v.vlan !== p.vlan)
-      && !confirm('Gi0/1 est le lien vers le petit switch : c\'est par lui que ton PC voit cette page.\nSi le réglage coupe la page, il sera annulé tout seul au bout de 60 s.\nContinuer ?')) return;
+    if (p.id === portMontant(ciscoSnap()).id && (!v.actif || v.mode !== p.mode || +v.vlan !== p.vlan)
+      && !confirm(p.id + ' est le lien montant du réseau.\nSi le réglage coupe la page, il sera annulé tout seul au bout de 60 s.\nContinuer ?')) return;
     btn.disabled = true;
     try { await appliquerConfirme('/api/cisco/port', v, msg); } catch (e) { msg.className = 'r-msg ko'; msg.textContent = e.message; }
     btn.disabled = false;
@@ -278,7 +286,7 @@ function formePort(p) {
   if (sp && sp.macs.length) infos.push(['MAC vues', sp.macs.join(' ')]);
   return h('div', { class: 'r-port' },
     h('div', { class: 'r-carte r-port-forme' },
-      h('h3', null, 'Port ' + p.id, p.admin ? h('span', { class: 'r-pill mi' }, 'port du mini-PC : seule la description se change') : null),
+      h('h3', null, 'Port ' + p.id, p.admin ? h('span', { class: 'r-pill mi' }, 'port du mini-PC : seule la description se change') : p.route ? h('span', { class: 'r-pill' }, 'port de routeur, hors du switch') : null),
       h('div', { class: 'r-grille' },
         h('label', { class: 'large' }, 'Description', ch.description),
         h('label', { class: 'case' }, ch.actif, 'Port activé'),

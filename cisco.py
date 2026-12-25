@@ -1,12 +1,12 @@
-"""Administration du Cisco Catalyst 2960 depuis le tableau réseau.
+"""Administration d'un Cisco (Catalyst 2960 ou routeur C891F) depuis le tableau réseau.
 
-Le serveur parle au switch en SSH (clé RSA dédiée, VLAN 99 d'administration) et lui envoie des
+Le serveur parle au Cisco en SSH (clé RSA dédiée) et lui envoie des
 lignes de CLI sur l'entrée standard. Rien n'est enregistré au démarrage du switch tant que
 l'utilisateur ne clique pas « Enregistrer » (write memory) : un redémarrage du switch efface
 donc toute erreur non enregistrée.
 
 Garde-fous :
-  - le port du mini-PC (port_admin, Fa0/48) ne peut changer que de description ;
+  - le port du mini-PC (port_admin) ne peut changer que de description ;
   - les VLAN 1, 99 et 1002-1005 ne peuvent pas être supprimés ;
   - chaque changement de port ou de VLAN doit être confirmé par le navigateur dans les 60 s :
     si la page a perdu le contact (port d'arrivée coupé, mauvais VLAN…), l'ancien réglage est remis.
@@ -24,8 +24,13 @@ DELAI_CONFIRMATION = 60
 UTILISATEUR = os.environ.get("RESEAU_SSH_UTILISATEUR", "netadm")    # compte du switch, niveau 15
 
 
-def ports_cisco():
-    return [f"Fa0/{i}" for i in range(1, 49)] + ["Gi0/1", "Gi0/2"]
+# Ce qui change d'un modèle à l'autre. « routes » : ports de routeur (WAN), hors du switch intégré.
+MODELES = {
+    "cisco2960": {"ports": [f"Fa0/{i}" for i in range(1, 49)] + ["Gi0/1", "Gi0/2"], "admin": "Fa0/48", "routes": (),
+                  "vlans": "show vlan brief", "mode": "auto", "portfast": " edge", "bpduguard": True, "vitesse": 100},
+    "cisco891": {"ports": [f"Gi{i}" for i in range(9)] + ["Fa0"], "admin": "Gi3", "routes": ("Gi8", "Fa0"),
+                 "vlans": "show vlan-switch brief", "mode": "access", "portfast": "", "bpduguard": False, "vitesse": 1000},
+}
 
 
 def nom_long(p):
@@ -33,7 +38,7 @@ def nom_long(p):
 
 
 def nom_court(p):
-    m = re.match(r"(FastEthernet|GigabitEthernet)(\d+/\d+)$", p or "")
+    m = re.match(r"(FastEthernet|GigabitEthernet)(\d+(?:/\d+)?)$", p or "")
     if not m:
         return None
     return {"FastEthernet": "Fa", "GigabitEthernet": "Gi"}[m.group(1)] + m.group(2)
@@ -88,7 +93,7 @@ def decouper(sortie):
     return blocs
 
 
-def lire_running(txt):
+def lire_running(txt, mode="auto"):
     """Configuration des interfaces, nom d'hôte et lignes globales utiles."""
     res = {"hostname": None, "ports": {}, "vlan_ifs": {}, "contact": "", "emplacement": ""}
     courant = None
@@ -104,7 +109,7 @@ def lire_running(txt):
             court = nom_court(m.group(1))
             if court:
                 courant = res["ports"].setdefault(court, {
-                    "description": "", "actif": True, "mode": "auto", "vlan": 1, "natif": 1,
+                    "description": "", "actif": True, "mode": mode, "vlan": 1, "natif": 1,
                     "autorises": "all", "vitesse": "auto", "duplex": "auto",
                     "portfast": False, "bpduguard": False})
             elif m.group(1).startswith("Vlan"):
@@ -157,7 +162,7 @@ def lire_status(txt):
             continue
         champ = lambda i: l[cols[i]:cols[i + 1] if i + 1 < len(cols) else None].strip()
         p = champ(0)
-        if re.fullmatch(r"(Fa|Gi)\d+/\d+", p):
+        if re.fullmatch(r"(Fa|Gi)\d+(/\d+)?", p):
             res[p] = {"etat": champ(2), "vlan": champ(3), "duplex": champ(4), "vitesse": champ(5),
                       "type": champ(6)}
     return res
@@ -183,11 +188,27 @@ def lire_version(txt):
     return {"ios": cherche(r"Cisco IOS Software, .*?Version ([^,]+)"),
             "uptime": cherche(r"uptime is (.+)$"),
             "redemarrage": cherche(r"System returned to ROM by (.+)$"),
-            "modele": cherche(r"^Model number\s*:\s*(\S+)"),
-            "serie": cherche(r"^System serial number\s*:\s*(\S+)"),
+            "modele": cherche(r"^Model number\s*:\s*(\S+)") or cherche(r"^Cisco (\S+) \(revision"),
+            "serie": cherche(r"^System serial number\s*:\s*(\S+)") or cherche(r"^Processor board ID (\S+)"),
             "mac": cherche(r"^Base ethernet MAC Address\s*:\s*(\S+)"),
             "alim": cherche(r"^Power supply part number\s*:\s*(\S+)"),
             "image": cherche(r'System image file is "([^"]+)"')}
+
+
+def lire_env(txt):
+    """« show env all » -> une ligne par élément surveillé, « … is OK » quand tout va bien."""
+    lignes = [l.strip() for l in txt.split("\n") if l.strip()]
+    if any(re.search(r" is \w", l) for l in lignes):
+        return lignes                                   # Catalyst : déjà sous cette forme
+    res = []
+    for l in lignes:
+        m = re.match(r"(.+?)\s*:\s*(.+?)\.?$", l)
+        if m and "Type:" not in l:
+            m = re.match(r"(.+?) : (.+)", re.sub(r"^Internal (Power Supply)\s+(\S+) Output Status", r"\1 \2", m.group(1)) + " : " + m.group(2))
+            res.append(f"{m.group(1)} is OK" if m.group(2).lower() == "normal" else f"{m.group(1)} : {m.group(2)}")
+        elif re.match(r"Battery ", l):
+            res.append("Clock battery is OK" if l.startswith("Battery OK") else l)
+    return res
 
 
 MOIS = {m: i + 1 for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])}
@@ -257,8 +278,11 @@ class Cisco:
             raise RuntimeError("aucun Cisco avec une adresse d'administration dans la baie")
         return h
 
+    def modele(self):
+        return MODELES[self.cfg.cisco().get("style", "cisco2960")]
+
     def port_admin(self):
-        return self.cfg.cisco().get("port_admin", "Fa0/48")
+        return self.cfg.cisco().get("port_admin") or self.modele()["admin"]
 
     def session(self, lignes, delai=60):
         """Envoie les lignes dans une session CLI (mode privilégié) et rend la sortie brute."""
@@ -302,25 +326,26 @@ class Cisco:
 
     # ---- état complet pour la page Réglages
     def etat(self):
-        cmds = ["show running-config", "show interfaces status", "show vlan brief",
+        M = self.modele()
+        cmds = ["show running-config", "show interfaces status", M["vlans"],
                 "show version", "show env all", "show processes cpu | include CPU utilization",
                 "show memory statistics", "show clock"]
         r = self.commandes(cmds, delai=90)
         run = r.get("show running-config", "")
-        conf = lire_running(run)
+        conf = lire_running(run, M["mode"])
         statut = lire_status(r.get("show interfaces status", ""))
         ports = []
-        for p in ports_cisco():
+        for p in M["ports"]:
             c = conf["ports"].get(p) or {}
-            ports.append(dict(c, id=p, live=statut.get(p, {}), admin=(p == self.port_admin())))
+            ports.append(dict(c, id=p, live=statut.get(p, {}), admin=(p == self.port_admin()), route=p in M["routes"]))
         modif, sauve = date_config(run, "Last configuration change"), date_config(run, "NVRAM config last updated")
         cpu = re.search(r"five seconds: (\d+)%.*one minute: (\d+)%.*five minutes: (\d+)%",
                         r.get("show processes cpu | include CPU utilization", ""))
         mem = re.search(r"Processor\s+\S+\s+(\d+)\s+(\d+)\s+(\d+)", r.get("show memory statistics", ""))
-        env = [l.strip() for l in r.get("show env all", "").split("\n") if l.strip()]
+        env = lire_env(r.get("show env all", ""))
         return {
             "hostname": conf["hostname"], "contact": conf["contact"], "emplacement": conf["emplacement"],
-            "ports": ports, "vlans": lire_vlans(r.get("show vlan brief", "")),
+            "ports": ports, "vlans": lire_vlans(r.get(M["vlans"], "")), "bpduguard": M["bpduguard"], "modes": ["access", "trunk"] + (["auto"] if M["mode"] == "auto" else []),
             "version": lire_version(r.get("show version", "")), "env": env,
             "cpu": [int(x) for x in cpu.groups()] if cpu else None,
             "memoire": {"total": int(mem.group(1)), "utilise": int(mem.group(2))} if mem else None,
@@ -361,7 +386,12 @@ class Cisco:
 
     def lignes_port(self, port, v, avant):
         """Commandes IOS pour passer le port de l'état « avant » à l'état v : seulement ce qui change."""
+        M = self.modele()
         v, a = self.normaliser_port(port, v), self.normaliser_port(port, avant)
+        if port in M["routes"]:                 # port de routeur : ni VLAN ni spanning-tree
+            v = dict(a, **{k: v[k] for k in ("description", "vitesse", "duplex", "actif")})
+        if not M["bpduguard"]:
+            v["bpduguard"] = a["bpduguard"]
         L = []
         if v["description"] != a["description"]:
             L.append(f" description {v['description']}" if v["description"] else " no description")
@@ -379,7 +409,7 @@ class Cisco:
         if v["duplex"] != a["duplex"]:
             L.append(f" duplex {v['duplex']}")
         if v["portfast"] != a["portfast"] or (v["portfast"] and v["mode"] != a["mode"]):
-            L.append(" spanning-tree portfast edge" + (" trunk" if v["mode"] == "trunk" else "")
+            L.append(" spanning-tree portfast" + M["portfast"] + (" trunk" if v["mode"] == "trunk" else "")
                      if v["portfast"] else " no spanning-tree portfast")
         if v["bpduguard"] != a["bpduguard"]:
             L.append(" spanning-tree bpduguard enable" if v["bpduguard"] else " no spanning-tree bpduguard")
@@ -388,10 +418,10 @@ class Cisco:
         return [f"interface {nom_long(port)}"] + L if L else []
 
     def regler_port(self, port, v):
-        if port not in ports_cisco():
+        if port not in self.modele()["ports"]:
             raise ValueError("port inconnu")
         actuel = lire_running(self.commandes([f"show running-config interface {nom_long(port)}"])
-                              .get(f"show running-config interface {nom_long(port)}", ""))["ports"].get(port)
+                              .get(f"show running-config interface {nom_long(port)}", ""), self.modele()["mode"])["ports"].get(port)
         if actuel is None:
             raise RuntimeError("configuration actuelle du port illisible")
         if port == self.port_admin():
@@ -410,7 +440,8 @@ class Cisco:
         if vid >= 1002:
             raise ValueError("VLAN réservé")
         nom = re.sub(r"[^A-Za-z0-9_-]", "", ascii_propre(nom, 32).replace(" ", "_"))
-        vlans = {v["id"]: v for v in lire_vlans(self.commandes(["show vlan brief"]).get("show vlan brief", ""))}
+        voir = self.modele()["vlans"]
+        vlans = {v["id"]: v for v in lire_vlans(self.commandes([voir]).get(voir, ""))}
         if action in ("creer", "renommer"):
             if action == "creer" and vid in vlans:
                 raise ValueError("ce VLAN existe déjà")

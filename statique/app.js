@@ -13,9 +13,13 @@ const NOM_TYPE = { box: 'Box / routeur', pc: 'PC', minipc: 'Mini-PC', nas: 'NAS'
   wifi: 'Borne Wi-Fi', inconnu: 'Inconnu' };
 const NOM_GENRE = { switch: 'Switch', routeur: 'Routeur', box: 'Box internet', parefeu: 'Pare-feu',
   wifi: 'Point d\'accès Wi-Fi', serveur: 'Serveur', autre: 'Autre' };
-const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', starlink: 'Starlink' };
+const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', cisco891: 'Cisco C891F (routeur)', starlink: 'Starlink', nas2u: 'NAS 2U (disques)' };
+// façades Cisco : ports fixes, port du tableau par défaut, et fiche de réglages
+const suite = (n, f) => [...Array(n).keys()].map(f);
+const CISCOS = { cisco2960: { ports: suite(48, i => 'Fa0/' + (i + 1)).concat('Gi0/1', 'Gi0/2'), admin: 'Fa0/48' },
+  cisco891: { ports: suite(9, i => 'Gi' + i).concat('Fa0'), admin: 'Gi3' } };
 
-const S = { snap: null, demo: false, es: null, sel: null, selCle: null, onglet: 'reseau', geo: null, sig: '',
+const S = { snap: null, demo: new URLSearchParams(location.search).get('demo') === '1', es: null, sel: null, selCle: null, onglet: 'reseau', geo: null, sig: '',
   liens: [], particules: [], pool: [], drag: null, live: null, sigListe: '', selPts: [] };
 
 /* ------------------------------------------------------------------ utilitaires */
@@ -48,6 +52,15 @@ function debit(bps) {
   }
   return Math.round(bps) + ' b/s';
 }
+function octets(v, u = 'o') {
+  if (v == null) return '—';
+  for (const [n, k] of [['T', 1e12], ['G', 1e9], ['M', 1e6], ['k', 1e3]]) {
+    if (v >= k) { const x = v / k; return x.toLocaleString('fr-FR', { maximumFractionDigits: x < 10 ? 1 : 0 }) + ' ' + n + u; }
+  }
+  return Math.round(v) + ' ' + u;
+}
+const vitesseDisque = v => octets(v, 'o/s');
+function duree(s) { return s < 60 ? 'moins d\'une minute' : s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h' : Math.floor(s / 86400) + ' j'; }
 function heure(t) { return t ? new Date(t * 1000).toLocaleTimeString('fr-FR') : '?'; }
 function coupe(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 async function poster(url, corps) {
@@ -71,7 +84,8 @@ const portDe = (eid, pid) => { const e = eqDe(eid); return e && e.ports.find(p =
 function libellePort(eq, pid) {
   if (!eq) return pid;
   if (eq.style === 'starlink') return 'LAN ' + pid;
-  return eq.style === 'cisco2960' ? pid : 'port ' + pid;
+  if (eq.style === 'cisco891') return pid === 'Gi8' ? 'GE8 (WAN)' : pid === 'Fa0' ? 'FE0 (WAN)' : 'GE' + pid.slice(2);
+  return CISCOS[eq.style] ? pid : 'port ' + pid;
 }
 function nomPort(ref) { const e = eqDe(ref[0]); return `${e ? e.nom : ref[0]} · ${libellePort(e, ref[1])}`; }
 
@@ -241,7 +255,7 @@ function chiffre7(g, x, y) {
     virgule.setAttribute('opacity', v ? .92 : .06);
   };
 }
-function ecranLcd(g, x, y) {
+function ecranLcd(g, x, y, noms, titreBarres) {     // 3 valeurs et un petit graphe
   const w = 520, hh = 78;
   el('rect', { x, y, width: w, height: hh, rx: 6, fill: '#050505', stroke: '#333', 'stroke-width': 1.2 }, g);
   const E = el('g', { transform: `translate(${x + 7},${y + 7})` }, g), ew = w - 14, eh = hh - 14;
@@ -259,15 +273,14 @@ function ecranLcd(g, x, y) {
       unite.textContent = u;
     };
   };
-  const down = valeur(14, 'RÉCEPTION'), up = valeur(146, 'ENVOI'), lat = valeur(278, 'LATENCE');
+  const cases3 = noms.map((n, i) => valeur(14 + i * 132, n));
   el('path', { d: `M136,9 V${eh - 9} M268,9 V${eh - 9} M392,9 V${eh - 9}`, stroke: LCD_ENCRE, opacity: .22 }, E);
-  txt(E, 402, 14, 'RÉC. 30 S', Object.assign({ 'font-size': 9, 'letter-spacing': 1, opacity: .8 }, police));
+  txt(E, 402, 14, titreBarres, Object.assign({ 'font-size': 9, 'letter-spacing': 1, opacity: .8 }, police));
   const barres = [...Array(30).keys()].map(i => el('rect', { x: 402 + i * 3.1, width: 2.2, fill: LCD_ENCRE, opacity: .8 }, E));
-  return (n, ok) => {
-    const d = v => { const [a, b] = ok && v != null ? debit(v).split(' ') : [null, 'Mb/s']; return [a && a.replace(',', '').length > 3 ? '999' : a, b]; };
-    down(...d(n.down)); up(...d(n.up)); lat(ok && n.latence != null ? String(Math.min(999, Math.round(n.latence))) : null, 'ms');
-    fond.setAttribute('opacity', ok ? 1 : .45);          // rétroéclairage baissé quand l'antenne ne répond pas
-    const pts = NET.pts.slice(-30).map(p => p[1] || 0), max = Math.max(1, ...pts);
+  return (valeurs, pts, ok) => {      // valeurs : textes « 253 Mb/s » (ou [null, unité] sans mesure)
+    valeurs.forEach((v, i) => { const [a, b] = Array.isArray(v) ? v : v.split(' '); cases3[i](a && a.replace(',', '').length > 3 ? '999' : a, b); });
+    fond.setAttribute('opacity', ok ? 1 : .45);          // rétroéclairage baissé quand la source ne répond pas
+    const max = Math.max(1, ...pts);
     barres.forEach((b, i) => { const v = pts[pts.length - 30 + i] || 0, t = Math.max(1, Math.round(v / max * 11) * 3); b.setAttribute('y', 54 - t); b.setAttribute('height', t); });
   };
 }
@@ -281,15 +294,140 @@ function facadeStarlink(g, eq, Y) {
   txt(deco, 58, Y + 68, coupe(eq.nom, 34) + (eq.modele ? ' · ' + eq.modele : ''), { fill: '#8a8a8a', 'font-size': 11 });
   const pastille = el('circle', { cx: 62, cy: Y + 85, r: 3.5, fill: '#555' }, deco);
   const statut = txt(deco, 72, Y + 89, '', { fill: '#bdbdbd', 'font-size': 11 });
-  const lcd = eq.ports.length <= 8 ? ecranLcd(deco, 500, Y + 13) : null;
+  const lcd = eq.ports.length <= 8 ? ecranLcd(deco, 500, Y + 13, ['RÉCEPTION', 'ENVOI', 'LATENCE'], 'RÉC. 30 S') : null;
   const { ports } = grillePorts(g, eq, Y, H, { clair: true, etiquette: id => 'LAN ' + id });
   return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, starlink: { pastille, statut, lcd } };
 }
 
+/* Routeur Cisco C891F : switch de 8 ports à gauche, ports WAN et console à droite */
+function facadeRouteur(g, eq, Y) {
+  const ports = new Map(), H = 104, pw = 36, ph = 30, y = Y + 47;
+  oreilles(g, Y, H);
+  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: 'url(#g-cisco)', stroke: '#0f1318', 'stroke-width': 1.5, class: 'fond-rack' }, g);
+  const deco = el('g', { 'pointer-events': 'none' }, g);
+  el('rect', { x: 26, y: Y + H - 5, width: W - 52, height: 3, fill: '#049fd9', opacity: .55 }, deco);
+  txt(deco, 50, Y + 42, 'CISCO', { fill: '#dfe6ee', 'font-size': 24, 'font-weight': 800, 'letter-spacing': 3 });
+  txt(deco, 160, Y + 33, 'C891F', { fill: '#7fd0f0', 'font-size': 13, 'font-weight': 700, 'letter-spacing': 1 });
+  txt(deco, 160, Y + 46, '890 Series Router', { fill: '#8d9aa8', 'font-size': 10.5 });
+  txt(deco, 50, Y + 62, coupe(eq.nom, 34), { fill: '#8d9aa8', 'font-size': 11, 'font-style': 'italic' });
+  const leds = {};
+  [['SYST', 'SYS'], ['LAN', 'LAN'], ['WAN', 'WAN']].forEach(([k, n], i) => {
+    leds[k] = el('circle', { cx: 56 + i * 40, cy: Y + 78, r: 4.2, fill: C_LED_OFF, stroke: '#05070a' }, deco);
+    txt(deco, 56 + i * 40, Y + 94, n, { class: 'num', 'font-size': 8 });
+  });
+  el('rect', { x: 400, y: Y + 22, width: 330, height: 58, rx: 3, fill: 'url(#p-trous)', opacity: .85 }, deco);
+  const cadre = (x, w, lib, coul) => {
+    el('rect', { x, y: Y + 12, width: w, height: 78, rx: 5, fill: '#0000001f', stroke: coul, 'stroke-opacity': .55 }, deco);
+    const lw = lib.length * 6.4 + 14;
+    el('rect', { x: x + 10, y: Y + 6, width: lw, height: 13, rx: 3, fill: '#2b333d', stroke: coul, 'stroke-opacity': .55 }, deco);
+    txt(deco, x + 10 + lw / 2, Y + 15.5, lib, { fill: coul, 'font-size': 8.5, 'font-weight': 700, 'letter-spacing': .8, 'text-anchor': 'middle' });
+  };
+  const poser = (id, lib, x) => {
+    prise(g, x, y, pw, ph, false);
+    const led = el('rect', { x: x + pw / 2 - 7, y: y - 9, width: 14, height: 4.5, rx: 1, fill: C_LED_OFF }, g);
+    txt(deco, x + pw / 2, y - 13, lib, { class: 'num' });
+    ports.set(id, { x, y, w: pw, h: ph, cx: x + pw / 2, cy: y + ph / 2, led, haut: false, dx: 0 });
+  };
+  cadre(770, 372, 'SWITCH GIGABIT', '#8fd18f');
+  for (let i = 0; i < 8; i++) poser('Gi' + i, 'GE' + i, 784 + i * 44);
+  cadre(1168, 108, 'WAN', '#ffc04d');
+  poser('Gi8', 'GE8', 1182); poser('Fa0', 'FE0', 1226);
+  cadre(1302, 84, 'CONSOLE', '#7fd0f0');
+  const con = el('g', { class: 'b-console' }, g);
+  prise(con, 1326, y, pw, ph, false);
+  el('rect', { x: 1326, y, width: pw, height: ph, rx: 2, fill: '#49b6e6', opacity: .28 }, con);
+  txt(con, 1344, y - 13, 'CON', { class: 'num' });
+  el('title', {}, con).textContent = 'Ouvrir la console série dans la page';
+  con.addEventListener('pointerdown', ev => ev.stopPropagation());
+  con.addEventListener('click', () => ouvrirReglages('serie'));
+  for (const v of [0, 1]) el('rect', { x: 1420, y: Y + 30 + v * 26, width: 40, height: 15, rx: 2, fill: '#07090c', stroke: '#596473' }, deco);
+  txt(deco, 1440, Y + 94, 'USB', { class: 'num', 'font-size': 8 });
+  return { ports, h: H, leds, cadre: { x: 26, y: Y, w: W - 52, h: H } };
+}
+
+/* NAS 2U : disques debout dans leurs tiroirs, une LED de lecture et une LED d'écriture chacun */
+function facadeNas(g, eq, Y) {
+  const H = 212, N = eq.nas || { baies: 8, disques: [], activite: '' };
+  oreilles(g, Y, H);
+  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: 'url(#g-simple)', stroke: '#0c0d10', 'stroke-width': 1.5, class: 'fond-rack' }, g);
+  const deco = el('g', { 'pointer-events': 'none' }, g);
+  el('rect', { x: 32, y: Y + 4, width: W - 64, height: 3, rx: 1.5, fill: '#fff', opacity: .05 }, deco);
+  txt(deco, 50, Y + 42, coupe(eq.nom, 22), { fill: '#e6eaee', 'font-size': 22, 'font-weight': 700 });
+  txt(deco, 50, Y + 62, coupe(['Stockage réseau', eq.modele].filter(Boolean).join(' · '), 60), { fill: '#8a919b', 'font-size': 11.5 });
+  const pwr = el('circle', { cx: 56, cy: Y + 83, r: 4.2, fill: C_LED_OFF }, deco);
+  const activite = txt(deco, 68, Y + 87, '', { fill: '#d5dde5', 'font-size': 13 });
+  const lcd = ecranLcd(deco, 46, Y + 106, ['ÉCRITURE', 'LECTURE', 'REMPLI'], 'ÉCR. 30 S');
+  const x0 = 600, large = 770, n = N.baies, pas = Math.min(96, large / n), bw = pas - 7, bh = H - 26, y = Y + 13;
+  const dep = x0 + (large - pas * n) / 2;
+  el('rect', { x: dep - 8, y: y - 6, width: pas * n + 9, height: bh + 12, rx: 4, fill: '#08090b', stroke: '#000' }, g);
+  const disques = new Map();
+  for (let i = 0; i < n; i++) {
+    const d = N.disques[i], x = dep + i * pas, cx = x + bw / 2;
+    const B = el('g', { class: d ? 'baie' : '' }, g);
+    el('rect', { class: 'tiroir', x, y, width: bw, height: bh, rx: 4, fill: d ? 'url(#g-tiroir)' : '#121417', stroke: d ? '#4b545f' : '#22262b', 'stroke-width': 1.2 }, B);
+    el('rect', { x: x + 7, y: y + 40, width: bw - 14, height: bh - 92, rx: 2, fill: 'url(#p-trous)', opacity: d ? .95 : .5 }, B);
+    if (!d) {      // baie vide : simple cache
+      el('rect', { x: cx - 7, y: y + 46, width: 14, height: bh - 104, rx: 5, fill: '#15181b', stroke: '#262b31' }, B);
+      txt(B, cx, y + bh - 28, 'vide', { fill: '#3a4149', 'font-size': 10, 'text-anchor': 'middle' });
+      continue;
+    }
+    // poignée, avec son bouton d'éjection
+    el('rect', { x: cx - 7, y: y + 46, width: 14, height: bh - 104, rx: 5, fill: '#20262d', stroke: '#5b6672', 'stroke-width': 1 }, B);
+    el('rect', { x: cx - 4, y: y + bh - 72, width: 8, height: 8, rx: 2, fill: '#b9542f' }, B);
+    const led = (px, lib, coul) => {
+      const l = el('circle', { cx: px, cy: y + 13, r: 4.6, fill: C_LED_OFF, stroke: '#05070a' }, B);
+      txt(B, px, y + 29, lib, { class: 'num', 'font-size': 8, fill: coul });
+      return l;
+    };
+    const ecr = led(cx - 13, 'ÉCR', C_DEPUIS), lec = led(cx + 13, 'LEC', C_VERS);
+    txt(B, cx, y + bh - 35, coupe(d.nom, bw < 60 ? 6 : 9), { fill: '#f0f4f8', 'font-size': 14, 'font-weight': 700, 'text-anchor': 'middle' });
+    const vit = txt(B, cx, y + bh - 20, '', { 'font-size': 10.5, 'text-anchor': 'middle', fill: '#6b7683' });
+    // remplissage
+    el('rect', { x: x + 7, y: y + bh - 11, width: bw - 14, height: 5, rx: 2.5, fill: '#07090c' }, B);
+    const jauge = el('rect', { x: x + 7, y: y + bh - 11, width: 0, height: 5, rx: 2.5, fill: '#5d8fb0' }, B);
+    const lisere = el('rect', { x: x + 1, y: y + 1, width: bw - 2, height: bh - 2, rx: 3.5, fill: 'none', 'stroke-width': 2.2, opacity: 0, 'pointer-events': 'none' }, B);
+    const titre = el('title', {}, B);
+    B.addEventListener('pointerdown', ev => ev.stopPropagation());
+    B.addEventListener('click', () => selectionner({ type: 'disque', eq: eq.id, nom: d.nom }));
+    disques.set(d.nom, { B, vit, jauge, lisere, titre, larg: bw - 14, leds: [
+      { el: ecr, coul: C_DEPUIS, act: 0, minuteur: 0 }, { el: lec, coul: C_VERS, act: 0, minuteur: 0 }] });
+  }
+  const { ports } = grillePorts(g, eq, Y, H, { etiquette: id => 'LAN ' + id });
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, nas: { pwr, activite, lcd, disques, pts: [] } };
+}
+const total = (L, k) => L.some(d => d[k] != null) ? L.reduce((s, d) => s + (d[k] || 0), 0) : null;
+function remplissage(L) { const t = total(L, 'total'), l = total(L, 'libre'); return t && l != null ? (t - l) / t : null; }
+function majNas(e, f) {
+  const N = e.nas, k = f.nas, vivant = e.etat === 'en ligne' || e.etat === 'présent', ok = N.disques.length > 0;
+  k.pwr.setAttribute('fill', vivant ? C_VERT : C_LED_OFF);
+  k.pwr.setAttribute('filter', vivant ? 'url(#f-lueur)' : '');
+  k.activite.textContent = coupe(vivant ? N.activite : 'Éteint ou injoignable', 74);
+  const ecr = total(N.disques, 'ecriture'), lec = total(N.disques, 'lecture'), pl = remplissage(N.disques);
+  const v = x => ok && x != null ? vitesseDisque(x) : [null, 'Mo/s'];
+  k.lcd([v(ecr), v(lec), pl != null ? Math.round(pl * 100) + ' %' : [null, '%']], (NAS_PTS[e.id] || []).map(p => p || 0), ok);
+  for (const d of N.disques) {
+    const q = k.disques.get(d.nom);
+    if (!q) continue;
+    const E = d.ecriture || 0, L = d.lecture || 0, sel = S.sel && S.sel.type === 'disque' && S.sel.eq === e.id && S.sel.nom === d.nom;
+    q.leds[0].act = E; q.leds[1].act = L;
+    const actif = Math.max(E, L) >= 5e4;
+    q.vit.textContent = actif ? vitesseDisque(Math.max(E, L)) : 'repos';
+    q.vit.setAttribute('fill', !actif ? '#6b7683' : E >= L ? C_DEPUIS : C_VERS);
+    q.lisere.setAttribute('stroke', sel ? '#fff' : E >= L ? C_DEPUIS : C_VERS);
+    q.lisere.setAttribute('opacity', sel ? .95 : actif ? .75 : 0);
+    const p = remplissage([d]);
+    q.jauge.setAttribute('width', p == null ? 0 : Math.max(2, p * q.larg));
+    q.jauge.setAttribute('fill', p > .9 ? '#ff5a5a' : p > .75 ? '#ffc04d' : '#5d8fb0');
+    q.titre.textContent = `${d.nom}${d.modele ? ' · ' + d.modele : ''}\nécriture ${vitesseDisque(d.ecriture)} · lecture ${vitesseDisque(d.lecture)}`
+      + (p != null ? `\nrempli à ${Math.round(p * 100)} %, ${octets(d.libre)} libres` : '');
+  }
+}
+const NAS_PTS = {};      // écriture totale des 30 dernières secondes, par NAS
+
 /* ------------------------------------------------------------------ scène */
 function signature(snap) {
   return JSON.stringify([snap.demo, S.selCle,
-    snap.equipements.map(e => [e.id, e.nom, e.style, e.genre, e.gere, e.modele, e.vitesse_ports, e.ports.length,
+    snap.equipements.map(e => [e.id, e.nom, e.style, e.genre, e.gere, e.modele, e.vitesse_ports, e.ports.length, e.nas && [e.nas.baies, e.nas.disques.map(d => d.nom)],
       ['hors ligne', 'snmp muet', 'absent', 'snmp absent'].includes(e.etat) ? e.etat : '',
       e.ports.map(p => [p.appareils, p.plusieurs || 0])]),
     snap.cables.map(c => [c.id, c.a, c.b, c.couleur]),
@@ -329,7 +467,7 @@ function construireScene(snap) {
   // 1. façades, dessinées à l'origine puis posées à leur hauteur une fois les câbles comptés
   snap.equipements.forEach((e, rang) => {
     const g = el('g', { class: 'rack' + (S.sel && S.sel.type === 'eq' && S.sel.id === e.id ? ' sel' : ''), 'data-eq': e.id }, gRacks);
-    const f = e.style === 'cisco2960' ? facadeCisco(g, e, 0) : e.style === 'starlink' ? facadeStarlink(g, e, 0) : facadeGenerique(g, e, 0);
+    const f = ({ cisco2960: facadeCisco, cisco891: facadeRouteur, starlink: facadeStarlink, nas2u: facadeNas }[e.style] || facadeGenerique)(g, e, 0);
     if (e.etat === 'hors ligne' || e.etat === 'snmp muet' || e.etat === 'absent') g.setAttribute('opacity', .6);
     if (e.gere && e.etat !== 'en ligne') tampon(g, f.cadre, e.etat);
     boutonEditer(g, e, f);
@@ -443,7 +581,7 @@ function goulotte(g, x, y, w, hh) {
 
 /* ------------------------------------------------------------------ racks : bouton Éditer, déplacement à la souris */
 function boutonEditer(g, e, f) {
-  const [x, y] = e.style === 'cisco2960' ? [238, 28] : e.style === 'starlink' ? [400, 40] : [274, f.h - 35];
+  const [x, y] = { cisco2960: [238, 28], cisco891: [306, 40], starlink: [400, 40], nas2u: [502, 28] }[e.style] || [274, f.h - 35];
   const B = el('g', { class: 'b-editer', transform: `translate(${x},${y})` }, g);
   el('rect', { width: 64, height: 21, rx: 5 }, B);
   txt(B, 32, 14.5, 'Éditer', { 'font-size': 11.5, 'text-anchor': 'middle' });
@@ -491,7 +629,7 @@ function debutRack(ev, id) {
       const double = clicRack.id === id && performance.now() - clicRack.t < 400;
       clicRack = { id, t: performance.now() };
       const eq = eqDe(id);
-      if (double && eq && eq.style === 'cisco2960') ouvrirReglages('apercu'); else selectionner({ type: 'eq', id });
+      if (double && eq && CISCOS[eq.style]) ouvrirReglages('apercu'); else selectionner({ type: 'eq', id });
       return;
     }
     if (e.type === 'pointercancel') ordre = depart;
@@ -667,12 +805,19 @@ function majScene(snap) {
       f.leds.SYST.setAttribute('fill', vivant ? C_VERT : C_LED_OFF);
       f.leds.SYST.setAttribute('filter', vivant ? 'url(#f-lueur)' : '');
       if (f.leds.STAT) f.leds.STAT.setAttribute('fill', vivant ? C_VERT : C_LED_OFF);
+      if (f.leds.WAN) {
+        const wan = p => p.id === 'Gi8' || p.id === 'Fa0';
+        f.leds.LAN.setAttribute('fill', e.ports.some(p => p.lien && !wan(p)) ? C_VERT : C_LED_OFF);
+        f.leds.WAN.setAttribute('fill', e.ports.some(p => p.lien && wan(p)) ? C_VERT : C_LED_OFF);
+      }
     }
+    if (f.nas && e.nas) majNas(e, f);
     if (f.starlink) {
       const n = snap.internet || {}, ok = n.etat === 'en ligne', k = f.starlink;
       k.pastille.setAttribute('fill', ok ? '#3ecf5a' : '#e5484d');
       k.statut.textContent = ok ? `En ligne · pertes ${(100 * (n.pertes || 0)).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : (n.etat === 'muette' ? 'Antenne muette' : 'Hors ligne');
-      if (k.lcd) k.lcd(n, ok);
+      const d = v => ok && v != null ? debit(v) : [null, 'Mb/s'];
+      if (k.lcd) k.lcd([d(n.down), d(n.up), ok && n.latence != null ? Math.min(999, Math.round(n.latence)) + ' ms' : [null, 'ms']], NET.pts.slice(-30).map(p => p[1] || 0), ok);
     }
   }
   for (const L of S.liens) {
@@ -716,6 +861,12 @@ function boucle(t) {
         gp.led.setAttribute('filter', allume ? 'url(#f-lueur)' : '');
       }
     }
+    for (const f of S.geo.eq.values()) if (f.nas) for (const q of f.nas.disques.values()) for (const l of q.leds) {
+      // clignote d'autant plus vite que le disque travaille ; éteinte au repos
+      let on = false;
+      if (l.act >= 5e4) { l.minuteur -= dt; if (l.minuteur <= 0) { l.on = !l.on; l.minuteur = (0.5 / frequence(l.act * 2)) * (0.55 + 0.9 * Math.random()); } on = l.on; }
+      if (on !== l.affiche) { l.affiche = on; l.el.setAttribute('fill', on ? l.coul : C_LED_OFF); l.el.setAttribute('filter', on ? 'url(#f-lueur)' : ''); }
+    }
     for (const L of S.liens) {
       if (!L.present) continue;
       L.accV += cadence(L.vers || 0) * dt;
@@ -746,7 +897,7 @@ function lancer(L, vers) {
 }
 
 /* ------------------------------------------------------------------ graphes */
-function graphe(cv, pts, fenetre, mini) {
+function graphe(cv, pts, fenetre, mini, unite = debit) {
   const dpr = window.devicePixelRatio || 1, Wc = cv.clientWidth, Hc = cv.clientHeight;
   if (!Wc) return;
   if (cv.width !== Math.round(Wc * dpr) || cv.height !== Math.round(Hc * dpr)) { cv.width = Math.round(Wc * dpr); cv.height = Math.round(Hc * dpr); }
@@ -764,7 +915,7 @@ function graphe(cv, pts, fenetre, mini) {
   const Y = v => bas - (bas - hautY) * (v / echelle);
   if (!mini) {
     g.strokeStyle = '#1b2633'; g.lineWidth = 1; g.fillStyle = '#5c6977'; g.font = '10.5px system-ui';
-    for (let i = 1; i <= 2; i++) { const y = Y(echelle * i / 2); g.beginPath(); g.moveTo(gauche, y); g.lineTo(Wc - mg, y); g.stroke(); g.fillText(debit(echelle * i / 2), gauche + 3, y + 11); }
+    for (let i = 1; i <= 2; i++) { const y = Y(echelle * i / 2); g.beginPath(); g.moveTo(gauche, y); g.lineTo(Wc - mg, y); g.stroke(); g.fillText(unite(echelle * i / 2), gauche + 3, y + 11); }
     for (let m = 5; m < fenetre / 60; m += 5) { const x = X(maintenant - m * 60); g.fillText(`-${m} min`, x - 16, Hc - 3); }
   }
   const serie = (i, coul, remplir) => {
@@ -790,7 +941,7 @@ function graphe(cv, pts, fenetre, mini) {
 /* ------------------------------------------------------------------ sélection et panneau */
 function cleSel(sel) {
   if (!sel) return null;
-  return { eq: `eq/${sel.id}`, port: `eq/${sel.eq}/${sel.port}`, cable: `cable/${sel.id}`, app: `app/${sel.mac}` }[sel.type] || null;
+  return { eq: `eq/${sel.id}`, port: `eq/${sel.eq}/${sel.port}`, cable: `cable/${sel.id}`, app: `app/${sel.mac}`, disque: `disque/${sel.eq}/${sel.nom}` }[sel.type] || null;
 }
 async function selectionner(sel) {
   S.sel = sel;
@@ -800,7 +951,7 @@ async function selectionner(sel) {
   rendrePanneau();
   if (S.snap) majScene(S.snap);
   const cle = cleSel(sel);
-  if (cle) { const pts = await historique(cle); if (S.sel === sel) S.selPts = pts.concat(S.selPts); }
+  if (cle) { const pts = await historique(cle); if (S.sel === sel) S.selPts = (sel.type === 'disque' ? pts.map(([t, ecr, lec]) => [t, lec, ecr]) : pts).concat(S.selPts); }
 }
 function fermer() { selectionner(null); }
 
@@ -850,17 +1001,17 @@ function choix(options, val) {
   s.value = val == null ? '' : String(val);
   return s;
 }
-function liveTrafic(getter) {
+function liveTrafic(getter, unite = debit, libs = ['↓ sortant', '↑ entrant']) {
   const v = h('b', { class: 'v' }, '—'), d = h('b', { class: 'd' }, '—'), cv = h('canvas', { class: 'p-graphe' });
-  const bloc = h('div', null, h('div', { class: 'p-chiffres' }, h('div', null, h('small', null, '↓ sortant'), v), h('div', null, h('small', null, '↑ entrant'), d)), cv);
-  return { bloc, maj: () => { const [a, b] = getter(); v.textContent = debit(a); d.textContent = debit(b); graphe(cv, S.selPts, 900, false); } };
+  const bloc = h('div', null, h('div', { class: 'p-chiffres' }, h('div', null, h('small', null, libs[0]), v), h('div', null, h('small', null, libs[1]), d)), cv);
+  return { bloc, maj: () => { const [a, b] = getter(); v.textContent = unite(a); d.textContent = unite(b); graphe(cv, S.selPts, 900, false, unite); } };
 }
 function messageur() { const m = h('div', { class: 'p-msg' }); return { el: m, ok: t => { m.className = 'p-msg ok'; m.textContent = t; }, ko: t => { m.className = 'p-msg ko'; m.textContent = t; } }; }
 
 function panneauProprietes(box) {
   const sel = S.sel, snap = S.snap;
   if (!sel) { box.replaceChildren(h('div', { class: 'p-vide' }, 'Clique sur un équipement, une prise, un câble ou un appareil pour voir et changer ses propriétés.')); return; }
-  const f = { eq: propEq, port: propPort, cable: propCable, app: propApp, 'nouvel-eq': propNouvelEq, 'nouvel-app': propNouvelApp }[sel.type];
+  const f = { eq: propEq, port: propPort, cable: propCable, app: propApp, disque: propDisque, 'nouvel-eq': propNouvelEq, 'nouvel-app': propNouvelApp }[sel.type];
   box.replaceChildren(...(f ? f(sel, snap) : []).filter(Boolean));
 }
 
@@ -879,21 +1030,28 @@ function formEq(e) {
       ...(e && e.mac && !S.snap.appareils[e.mac] ? [[e.mac, e.mac]] : [])], e ? e.mac || '' : ''),
   };
   c.gere.checked = !!(e && e.gere);
-  const ports48 = [...Array(48).keys()].map(i => 'Fa0/' + (i + 1)).concat('Gi0/1', 'Gi0/2');
-  c.admin = choix(ports48.map(p => [p, p]), e && e.port_admin || 'Fa0/48');
+  c.admin = h('select');
+  c.baies = h('input', { type: 'number', min: 1, max: 16, value: e && e.nas ? e.nas.baies : 8 });
   const zAdmin = champ('Port du tableau (verrouillé)', c.admin);
-  const zPorts = champ('Nombre de ports', c.ports), zSnmp = [champ('Adresse SNMP', c.hote), champ('Communauté SNMP', c.comm)];
-  const maj = () => { zPorts.hidden = c.style.value === 'cisco2960'; zAdmin.hidden = !zPorts.hidden; zSnmp.forEach(z => { z.hidden = !c.gere.checked; }); };
-  c.style.addEventListener('change', maj); c.gere.addEventListener('change', maj); maj();
+  const zBaies = champ('Nombre de baies', c.baies), zPorts = champ('Nombre de ports', c.ports), zSnmp = [champ('Adresse SNMP', c.hote), champ('Communauté SNMP', c.comm)];
+  const styleChange = () => {
+    const C = CISCOS[c.style.value];
+    if (C) { c.admin.replaceChildren(...C.ports.map(p => h('option', { value: p }, p))); c.admin.value = e && e.style === c.style.value && e.port_admin || C.admin; }
+    if (!e && c.style.value === 'nas2u') { c.ports.value = 1; c.genre.value = 'serveur'; }
+    if (!e && c.style.value === 'cisco891') c.genre.value = 'routeur';
+  };
+  const maj = () => { zPorts.hidden = !!CISCOS[c.style.value]; zAdmin.hidden = !zPorts.hidden; zBaies.hidden = c.style.value !== 'nas2u'; zSnmp.forEach(z => { z.hidden = !c.gere.checked; }); };
+  c.style.addEventListener('change', () => { styleChange(); maj(); }); styleChange(); c.gere.addEventListener('change', maj); maj();
   const corps = () => {
     const o = { nom: c.nom.value, genre: c.genre.value, style: c.style.value, modele: c.modele.value, vitesse: +c.vitesse.value,
       gere: c.gere.checked, mac: c.mac.value || null };
-    if (c.style.value !== 'cisco2960') o.ports = +c.ports.value; else o.port_admin = c.admin.value;
+    if (!CISCOS[c.style.value]) o.ports = +c.ports.value; else o.port_admin = c.admin.value;
+    if (c.style.value === 'nas2u') o.baies = +c.baies.value;
     if (c.gere.checked) o.snmp = { hote: c.hote.value, communaute: c.comm.value };
     return o;
   };
   const champs = h('div', { class: 'p-grille' }, champ('Nom', c.nom, true), champ('Type', c.genre), champ('Façade', c.style),
-    champ('Modèle', c.modele), zPorts, zAdmin, champ('Vitesse des ports', c.vitesse),
+    champ('Modèle', c.modele), zPorts, zAdmin, zBaies, champ('Vitesse des ports', c.vitesse),
     h('label', { class: 'p-case large' }, c.gere, 'Administrable (lecture SNMP : ports, débits, appareils)'), ...zSnmp,
     champ('Adresse MAC (présence sur le réseau)', c.mac, true));
   return { champs, corps };
@@ -914,10 +1072,11 @@ function propEq(sel) {
   const e2 = () => eqDe(sel.id) || e;
   const F = formEq(e), msg = messageur(), T = liveTrafic(() => [e2().total.vers, e2().total.depuis]);
   const etat = h('span'), detail = h('div', { class: 'p-note' });
-  S.live = () => { const x = e2(); etat.replaceChildren(pastilleEtat(x.etat), ' ' + x.etat); detail.textContent = x.detail + ` · ${x.actifs} lien(s) actif(s)`; T.maj(); };
-  const fiche = e.style === 'cisco2960' ? h('button', { class: 'principal large', onclick: () => ouvrirReglages('apercu') }, 'Ouvrir la fiche du switch') : null;
+  S.live = () => { const x = e2(); etat.replaceChildren(pastilleEtat(x.etat), ' ' + x.etat); detail.textContent = x.detail + ` · ${x.actifs} lien(s) actif(s)`; if (D) D.maj(); T.maj(); };
+  const fiche = CISCOS[e.style] ? h('button', { class: 'principal large', onclick: () => ouvrirReglages('apercu') }, 'Ouvrir la fiche Cisco') : null;
+  const D = e.nas ? listeDisques(e2) : null;
   return [h('h2', null, e.nom), h('div', { class: 'p-sous-titre' }, etat), detail, fiche,
-    fiche ? h('p', { class: 'p-note' }, 'Console série, appareils connectés, statistiques, ports, VLAN, configuration et journal.') : null, T.bloc,
+    fiche ? h('p', { class: 'p-note' }, 'Console série, appareils connectés, statistiques, ports, VLAN, configuration et journal.') : null, D && D.bloc, T.bloc,
     h('div', { class: 'p-bloc' }, h('h3', null, 'Propriétés'), F.champs,
       h('div', { class: 'p-actions' },
         h('button', { class: 'principal', onclick: async () => { const r = await poster('/api/equipement', Object.assign({ action: 'modifier', id: e.id }, F.corps())); r.ok ? msg.ok('enregistré ✓') : msg.ko(r.erreur); } }, 'Enregistrer'),
@@ -925,6 +1084,44 @@ function propEq(sel) {
           if (!confirm(`Retirer « ${e.nom} » de la baie ? Ses câbles et branchements seront enlevés.`)) return;
           const r = await poster('/api/equipement', { action: 'supprimer', id: e.id }); if (r.ok) selectionner(null); else msg.ko(r.erreur);
         } }, 'Retirer de la baie')), msg.el)];
+}
+
+/* -- disques d'un NAS */
+function listeDisques(eq) {
+  const phrase = h('p'), liste = h('div', { class: 'p-disques' }), lignes = new Map();
+  return { bloc: h('div', { class: 'p-bloc' }, h('h3', null, 'Disques'), phrase, liste), maj: () => {
+    const e = eq();
+    phrase.textContent = e.nas.activite;
+    if ([...lignes.keys()].join() !== e.nas.disques.map(d => d.nom).join()) {
+      lignes.clear();
+      liste.replaceChildren(...e.nas.disques.map(d => {
+        const q = { v: h('span', { class: 'ecr' }), l: h('span', { class: 'lec' }), j: h('i'), p: h('small') };
+        lignes.set(d.nom, q);
+        return h('div', { class: 'p-disque', title: d.modele, onclick: () => selectionner({ type: 'disque', eq: e.id, nom: d.nom }) },
+          h('b', null, d.nom), h('div', { class: 'p-jauge' }, q.j), q.p, q.v, q.l);
+      }));
+    }
+    for (const d of e.nas.disques) {
+      const q = lignes.get(d.nom), p = remplissage([d]);
+      q.v.textContent = 'É ' + vitesseDisque(d.ecriture); q.l.textContent = 'L ' + vitesseDisque(d.lecture);
+      q.j.style.width = (p || 0) * 100 + '%'; q.p.textContent = p == null ? '—' : Math.round(p * 100) + ' %';
+    }
+  } };
+}
+const disqueDe = sel => { const e = eqDe(sel.eq); return e && e.nas && e.nas.disques.find(d => d.nom === sel.nom); };
+function propDisque(sel) {
+  const d = disqueDe(sel), e = eqDe(sel.eq);
+  if (!d) return [h('div', { class: 'p-vide' }, 'disque plus vu')];
+  const d2 = () => disqueDe(sel) || d;
+  const T = liveTrafic(() => [d2().lecture, d2().ecriture], vitesseDisque, ['lecture', 'écriture']), infos = h('table', { class: 'infos' });
+  S.live = () => {
+    const x = d2(), p = remplissage([x]);
+    infos.replaceChildren(...[['Modèle', x.modele || '—'], ['Type', x.ssd ? 'SSD' : 'disque dur'], ['Capacité', octets(x.taille)],
+      ['Rempli', p == null ? '—' : `${Math.round(p * 100)} % · ${octets(x.libre)} libres sur ${octets(x.total)}`],
+      ['Dernière activité', x.repos == null ? '—' : x.repos < 3 ? 'maintenant' : `il y a ${duree(x.repos)}`]].map(([a, b]) => h('tr', null, h('td', null, a), h('td', null, b))));
+    T.maj();
+  };
+  return [h('h2', null, 'Disque ' + d.nom), h('div', { class: 'p-sous-titre' }, h('a', { href: '#', onclick: ev => { ev.preventDefault(); selectionner({ type: 'eq', id: e.id }); } }, e.nom)), T.bloc, infos];
 }
 
 function selectPort(valeur, exclu) {
@@ -979,7 +1176,7 @@ function propPort(sel, snap) {
       } }, 'Relier')), true),
       h('p', { class: 'p-note' }, 'Plus rapide : glisse la prise vers une autre prise, ou vers une carte.')));
   }
-  const fiche = e.style === 'cisco2960' ? h('button', { class: 'principal large', onclick: () => ouvrirReglages('ports', p.id) }, 'Régler ce port sur le switch') : null;
+  const fiche = CISCOS[e.style] ? h('button', { class: 'principal large', onclick: () => ouvrirReglages('ports', p.id) }, 'Régler ce port sur le Cisco') : null;
   return [h('h2', null, libellePort(e, p.id)), h('div', { class: 'p-sous-titre' }, lien(e.nom, { type: 'eq', id: e.id })), fiche, T.bloc, infos, ...blocs];
 }
 
@@ -1077,6 +1274,7 @@ function appliquer(snap) {
   const premier = !S.snap;
   appliquerOrdre(snap);
   S.snap = snap;
+  for (const e of snap.equipements) if (e.nas) { const L = NAS_PTS[e.id] = NAS_PTS[e.id] || []; L.push(total(e.nas.disques, 'ecriture')); if (L.length > 30) L.shift(); }
   majScene(snap);
   const n = snap.internet || {};
   if (!NET.charge) { NET.charge = true; historique('internet').then(p => { NET.pts = p.map(x => [x[0], x[1], x[2]]).concat(NET.pts); }); }
@@ -1088,6 +1286,7 @@ function appliquer(snap) {
     else if (S.sel.type === 'eq') { const e = eqDe(S.sel.id); if (e) pt = [snap.t, e.total.vers, e.total.depuis]; }
     else if (S.sel.type === 'cable') { const c = snap.cables.find(x => x.id === S.sel.id); if (c) pt = [snap.t, c.ab, c.ba]; }
     else if (S.sel.type === 'app') { const a = snap.appareils[S.sel.mac]; if (a) pt = [snap.t, a.vers, a.depuis]; }
+    else if (S.sel.type === 'disque') { const d = disqueDe(S.sel); if (d) pt = [snap.t, d.lecture, d.ecriture]; }
     if (pt) { S.selPts.push(pt); if (S.selPts.length > 900) S.selPts.shift(); }
   }
   const p = document.getElementById('p-contenu');

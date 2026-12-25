@@ -110,6 +110,12 @@ body { display: flex; overflow: hidden; }
 .p-ligne input[type=color] { width: 44px; height: 32px; padding: 2px; }
 .p-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .p-msg { font-size: 12.5px; color: var(--doux); margin-top: 6px; } .p-msg.ok { color: var(--vert); } .p-msg.ko { color: var(--rouge); }
+.p-disques { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.p-disque { display: grid; grid-template-columns: 52px 1fr 34px 76px 76px; align-items: center; gap: 6px; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; }
+.p-disque:hover { background: #131c27; } .p-disque b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-disque small { color: var(--doux); text-align: right; } .p-disque span { text-align: right; white-space: nowrap; }
+.p-disque .ecr { color: var(--depuis); } .p-disque .lec { color: var(--vers); }
+.p-jauge { height: 5px; border-radius: 3px; background: #1a2430; overflow: hidden; } .p-jauge i { display: block; height: 100%; background: #5d8fb0; }
 button.large { width: 100%; }
 .p-nets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .p-net { background: #000; border: 1px solid #262626; border-radius: 4px; padding: 8px 12px; }
@@ -137,6 +143,8 @@ button.large { width: 100%; }
 #scene.range .rack.tenu .fond-rack { stroke: #7fd3ff; stroke-width: 2.5; }
 #scene.range .cables, #scene.range .paquets { opacity: 0; } #scene.range .cartes { opacity: .3; } #scene.range .zones { display: none; }
 #scene .rack.sel .fond-rack { stroke: #7fd3ff; stroke-width: 2.5; }
+#scene .baie, #scene .b-console { cursor: pointer; }
+#scene .baie:hover .tiroir { stroke: #9fb3c6; } #scene .b-console:hover { filter: brightness(1.5); }
 #scene .zone { cursor: crosshair; }
 #scene .zone:hover, #scene .zone.survol { stroke: #fff; stroke-width: 2; fill: #ffffff14; }
 #scene .zone.sel { stroke: #7fd3ff; stroke-width: 2.5; fill: #7fd3ff1c; }
@@ -250,3 +258,4 @@ label.case { display: inline-flex; align-items: center; gap: 6px; color: var(--d
 .r-terminal:focus .curseur { background: #b9f5c9; color: #020403; }
 .v-barre .stats { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 @media (max-width: 1750px) { .v-barre .aide { display: none; } }
+.r-facade.court .r-rangees:first-child .r-rangee { grid-template-columns: repeat(8, minmax(60px, 110px)); }

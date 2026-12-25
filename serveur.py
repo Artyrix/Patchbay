@@ -8,7 +8,7 @@ Bibliothèque standard Python seulement. Le réseau est décrit comme une baie :
 Sources de données en direct :
   - la carte réseau du mini-PC (/proc/net/dev)               -> trafic réel du mini-PC
   - la table ARP + un balayage nmap toutes les 30 s          -> appareils présents
-  - les agents (agent.py) qui envoient leurs compteurs       -> trafic réel des autres machines
+  - les agents (agent.py) qui envoient leurs compteurs       -> trafic réel des autres machines, disques d'un NAS
   - les équipements administrables par SNMP (IF-MIB, BRIDGE-MIB) -> ports, débits, MAC
   - l'antenne Starlink (API locale)                          -> état et débit internet
   - la console série du Cisco (/dev/ttyS2)                   -> console dans la page
@@ -54,7 +54,9 @@ PRESENCE_S = 90       # un appareil vu il y a moins de 90 s est « présent »
 TYPES = ["box", "pc", "minipc", "nas", "switch", "telephone", "console", "tv", "imprimante", "serveur",
          "wifi", "inconnu"]
 GENRES = ["switch", "routeur", "box", "parefeu", "wifi", "serveur", "autre"]
-STYLES = ["generique", "cisco2960", "starlink"]
+STYLES = ["generique", "cisco2960", "cisco891", "starlink", "nas2u"]
+CISCO = tuple(cisco_admin.MODELES)     # façades avec une fiche de réglages
+SEUIL_DISQUE = 50e3                    # octets/s : en dessous, un disque est considéré au repos
 
 CONFIG_DEFAUT = {
     "version": 2,
@@ -75,14 +77,10 @@ def norm_mac(m):
     return (m or "").strip().lower()
 
 
-def ports_cisco():
-    return [f"Fa0/{i}" for i in range(1, 49)] + ["Gi0/1", "Gi0/2"]
-
-
 def ports_de(eq):
     """Identifiants des ports d'un équipement, dans l'ordre de la façade."""
-    if eq.get("style") == "cisco2960":
-        return ports_cisco()
+    if eq.get("style") in CISCO:
+        return list(cisco_admin.MODELES[eq["style"]]["ports"])
     return [str(i) for i in range(1, int(eq.get("ports", 8)) + 1)]
 
 
@@ -153,8 +151,8 @@ class Config:
         return None
 
     def cisco(self):
-        """Le switch piloté par la fiche : le premier équipement à façade Cisco."""
-        return next((e for e in self.d.get("equipements", []) if e.get("style") == "cisco2960"), {})
+        """Le Cisco piloté par la fiche : le premier équipement à façade Cisco."""
+        return next((e for e in self.d.get("equipements", []) if e.get("style") in CISCO), {})
 
     def port_existe(self, eq_id, port):
         e = self.equipement(eq_id)
@@ -267,6 +265,7 @@ class Etat:
         self.voisins = {}          # mac -> {ip, vu, dns}
         self.debits = {}           # mac -> Debit (mini-PC local + agents)
         self.agents = {}           # mac -> {vitesse, nom, vu, ip}
+        self.disques = {}          # mac -> {nom du disque: {infos, debit: Debit, actif: heure de la dernière activité}}
         self.snmp = {}             # id d'équipement -> {etat, detail, ports, vitesses, alias, macs, …}
         self.debits_snmp = {}      # (id, port) -> Debit
         self.hist = {}             # clé -> deque([t, vers, depuis])
@@ -539,7 +538,7 @@ def boucle_udp(E):
     so.bind(("0.0.0.0", 8099))
     while True:
         try:
-            data, (ip, _) = so.recvfrom(2048)
+            data, (ip, _) = so.recvfrom(4096)
             m = json.loads(data)
             if m.get("tableau") != "agent":
                 continue
@@ -548,11 +547,41 @@ def boucle_udp(E):
             pass
 
 
+def lire_disques(brut):
+    """Liste de disques envoyée par un agent, vérifiée champ par champ."""
+    res = {}
+    for d in brut[:16]:
+        nom = str(d["nom"])[:16]
+        if not re.fullmatch(r"[\w. -]+", nom):
+            raise ValueError("nom de disque")
+        while nom in res:
+            nom += "'"
+        entier = lambda k: max(0, int(d[k])) if d.get(k) is not None else None
+        res[nom] = {"modele": str(d.get("modele") or "").strip()[:24], "ssd": bool(d.get("ssd")), "taille": entier("taille"),
+                    "total": entier("total"), "libre": entier("libre"), "lu": entier("lu") or 0, "ecrit": entier("ecrit") or 0}
+    return res
+
+
+def noter_disques(E, mac, recus, t):
+    anciens = E.disques.get(mac, {})
+    for nom, d in recus.items():
+        a = anciens.get(nom, {})
+        d["debit"] = a.get("debit") or Debit()
+        d["debit"].maj(d["ecrit"], d["lu"], t)
+        bouge = (d["ecrit"], d["lu"]) != (a.get("ecrit"), a.get("lu"))
+        d["actif"] = t if a and bouge else a.get("actif")
+        d["depuis"] = a.get("depuis", t)
+    E.disques[mac] = recus
+
+
 def recevoir_agent(E, corps, ip):
     mac = norm_mac(corps["mac"])
     if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
         raise ValueError("mac")
+    recus = lire_disques(corps["disques"]) if corps.get("disques") else None
     with E.v:
+        if recus is not None:
+            noter_disques(E, mac, recus, time.time())
         E.debits.setdefault(mac, Debit()).maj(int(corps["rx"]), int(corps["tx"]))
         E.agents[mac] = {"vitesse": corps.get("vitesse"), "nom": str(corps.get("nom", ""))[:40],
                          "vu": time.time(), "ip": ip}
@@ -589,18 +618,12 @@ def snmp_walk(hote, comm, oid):
     return res
 
 
-def abrege(nom):
-    m = re.match(r"(FastEthernet|GigabitEthernet)(\d+/\d+)$", nom or "")
-    if not m:
-        return None
-    return {"FastEthernet": "Fa", "GigabitEthernet": "Gi"}[m.group(1)] + m.group(2)
-
-
 def noms_ports(eq, hote, comm):
     """ifIndex -> identifiant de port sur la façade."""
     descr = snmp_walk(hote, comm, OID["descr"])
-    if eq.get("style") == "cisco2960":
-        return {i: abrege(n) for i, n in descr.items() if abrege(n)}
+    if eq.get("style") in CISCO:
+        connus = set(ports_de(eq))
+        return {i: cisco_admin.nom_court(n) for i, n in descr.items() if cisco_admin.nom_court(n) in connus}
     # autre marque : les interfaces Ethernet dans l'ordre des ifIndex = ports 1, 2, 3…
     types = snmp_walk(hote, comm, OID["type"])
     eth = sorted((int(i) for i, t in types.items() if t in ("6", "ethernetCsmacd")))
@@ -617,6 +640,13 @@ def releve_snmp(E, eq, cache):
         st.update(etat="snmp absent", detail="adresse SNMP non renseignée", ports={})
         return
     if not ping(hote):
+        nouvelle = E.voisins.get(norm_mac(eq.get("mac")), {}).get("ip")
+        if nouvelle and nouvelle != hote and ping(nouvelle):      # adresse donnée par DHCP : elle a changé
+            with E.cfg.v:
+                snmp["hote"] = nouvelle
+                E.cfg.sauver()
+            journal(f"{eid} : nouvelle adresse {nouvelle} (avant : {hote})")
+            return
         if st["etat"] != "hors ligne":
             st["panne_depuis"] = time.time()
         st.update(etat="hors ligne", ports={},
@@ -638,7 +668,7 @@ def releve_snmp(E, eq, cache):
             macs = {}
             for vlan in snmp.get("vlans", [1]):
                 try:
-                    suffixe = f"@{vlan}" if eq.get("style") == "cisco2960" else ""
+                    suffixe = f"@{vlan}" if eq.get("style") in CISCO else ""
                     fdb = snmp_walk(hote, comm + suffixe, OID["fdb_port"])
                     base = snmp_walk(hote, comm + suffixe, OID["base_ifindex"])
                 except RuntimeError:
@@ -707,6 +737,44 @@ def ip_locale(iface):
         return json.loads(r.stdout)[0]["addr_info"][0]["local"]
     except Exception:
         return None
+
+
+def activite_nas(disques, recu, envoye):
+    """Phrase courte : ce que fait le NAS. Débits en octets/s ; les fichiers eux-mêmes ne sont pas connus."""
+    recoit, envoie = (recu or 0) > 1e6, (envoye or 0) > 1e6
+    # pendant un transfert, quelques ko/s sur un autre disque ne sont pas le fichier transféré
+    ecrits = [d["nom"] for d in disques if (d["ecriture"] or 0) > (1e6 if recoit else SEUIL_DISQUE)]
+    lus = [d["nom"] for d in disques if (d["lecture"] or 0) > (1e6 if envoie else SEUIL_DISQUE)]
+    if ecrits and lus and not recoit and not envoie:
+        return f"Travail interne : lit {', '.join(lus)}, écrit {', '.join(ecrits)}"
+    morceaux = []
+    if recoit or ecrits:
+        morceaux.append("Reçoit des données, encore en mémoire" if not ecrits else
+                        ("Reçoit des fichiers → " if recoit else "Écrit sur ") + ", ".join(ecrits))
+    if envoie or lus:
+        morceaux.append("Envoie des données déjà en mémoire" if not lus else
+                        ("Envoie des fichiers ← " if envoie else "Lit ") + ", ".join(lus))
+    return " · ".join(morceaux) or "Au repos"
+
+
+def disques_nas(E, mac, demo):
+    """Disques d'un NAS pour l'instantané ; None si aucun agent récent n'en envoie."""
+    now, res = time.time(), []
+    frais = now - E.agents.get(mac, {}).get("vu", 0) < 10
+    connus = E.disques.get(mac, {}) if frais else {}
+    if demo and not connus:
+        connus = {f"d{i}": {"modele": "Démo 4 To", "ssd": False, "taille": 4e12, "total": 4e12, "libre": 4e12 * (1 - i / 6)} for i in range(1, 5)}
+    for i, (nom, d) in enumerate(connus.items()):
+        r = d["debit"].lire() if "debit" in d else None
+        e = {"nom": nom, "ecriture": r[0] / 8 if r else None, "lecture": r[1] / 8 if r else None,
+             "repos": round(now - (d.get("actif") or d["depuis"])) if "depuis" in d else None}
+        e.update({k: d.get(k) for k in ("modele", "ssd", "taille", "total", "libre")})
+        if demo:
+            tour = int(now / 12) % len(connus)
+            e.update(repos=0 if i == tour else 300, ecriture=marche(E, f"{mac}{nom}e", 8e7, 5e6) if i == tour else 0.0,
+                     lecture=marche(E, f"{mac}{nom}l", 3e7, 5e6) if i == (tour + 2) % len(connus) else 0.0)
+        res.append(e)
+    return res or None
 
 
 def construire(E, demo=False):
@@ -788,14 +856,32 @@ def construire(E, demo=False):
                 if len(cables_eq) == 1 and internet.get("etat") == "en ligne" and internet.get("down") is not None:
                     cables_eq[0].update(lien=True, mesure=True, vers=internet["down"], depuis=internet["up"])
                 detail = "antenne Starlink : " + ("en ligne" if etat == "en ligne" else (internet.get("detail") or "muette"))
+            elif e.get("mac") and now - E.agents.get(norm_mac(e["mac"]), {}).get("vu", 0) < 10 and not e.get("gere"):
+                a, r = E.agents[norm_mac(e["mac"])], E.debits[norm_mac(e["mac"])].lire()
+                etat, detail = "en ligne", f"agent sur la machine ({a['ip']})"
+                # l'agent mesure une seule carte : on sait laquelle s'il n'y a qu'une prise, ou une seule de câblée
+                cables_eq = [p for p in ports if any(c[k] == [e["id"], p["id"]] for c in cfg.get("cables", []) for k in ("a", "b"))]
+                prise = ports[0] if len(ports) == 1 else cables_eq[0] if len(cables_eq) == 1 else None
+                if r and prise:
+                    prise.update(lien=True, mesure=True, vers=r[1], depuis=r[0], vitesse=a.get("vitesse"))
             elif e.get("mac") and not e.get("gere"):
                 v = E.voisins.get(norm_mac(e["mac"]), {})
                 vu = v.get("vu") and now - v["vu"] < PRESENCE_S
                 etat, detail = ("présent", f"répond sur le réseau ({v.get('ip') or e['mac']})") if vu else \
                     ("absent", "pas vu sur le réseau" + (f" depuis {heure(v['vu'])}" if v.get("vu") else ""))
-            eqs.append({"id": e["id"], "nom": e.get("nom", e["id"]), "genre": e.get("genre", "switch"),
+            nas = None
+            if e.get("style") == "nas2u":
+                mac = norm_mac(e.get("mac"))
+                d = disques_nas(E, mac, demo)
+                r = E.debits[mac].lire() if mac in E.debits else None
+                nas = {"baies": max(int(e.get("baies", 8)), len(d or [])), "disques": d or [],
+                       "activite": activite_nas(d, *((r[0] / 8, r[1] / 8) if r and not demo else (0, 0))) if d else
+                       "Disques inconnus : lance agent.py --disques sur le NAS"}
+                if demo:
+                    etat, detail = "en ligne", "démo : disques simulés"
+            eqs.append({"id": e["id"], "nom": e.get("nom", e["id"]), "nas": nas, "genre": e.get("genre", "switch"),
                         "style": e.get("style", "generique"), "gere": bool(e.get("gere")), "modele": e.get("modele", ""),
-                        "vitesse_ports": e.get("vitesse", 1000 if e.get("style") == "cisco2960" else 100),
+                        "vitesse_ports": e.get("vitesse", 1000 if e.get("style") in (*CISCO, "nas2u") else 100),
                         "mac": e.get("mac"), "etat": etat, "detail": detail, "ports": ports,
                         "snmp_hote": (e.get("snmp") or {}).get("hote") if e.get("gere") else None,
                         "port_admin": e.get("port_admin")})
@@ -901,6 +987,8 @@ def enregistrer(hist, snap):
             if p["vers"] is not None or f"eq/{e['id']}/{p['id']}" in hist:
                 hist.setdefault(f"eq/{e['id']}/{p['id']}", deque(maxlen=HIST)).append((t, p["vers"], p["depuis"]))
         hist.setdefault(f"eq/{e['id']}", deque(maxlen=HIST)).append((t, e["total"]["vers"], e["total"]["depuis"]))
+        for d in (e["nas"] or {}).get("disques", []):
+            hist.setdefault(f"disque/{e['id']}/{d['nom']}", deque(maxlen=HIST)).append((t, d["ecriture"], d["lecture"]))
     for c in snap["cables"]:
         hist.setdefault(f"cable/{c['id']}", deque(maxlen=HIST)).append((t, c["ab"], c["ba"]))
     net = snap.get("internet", {})
@@ -1140,8 +1228,10 @@ class Gestionnaire(BaseHTTPRequestHandler):
                 e = cfg.equipement(str(corps.get("id")))
                 if not e:
                     raise ValueError("équipement inconnu")
-            avant = None if action == "creer" else \
-                ((e.get("snmp") or {}).get("hote"), (e.get("snmp") or {}).get("communaute"), e.get("port_admin"))
+            # la MAC compte : c'est elle qu'on suit quand l'adresse change
+            acces = lambda x: ((x.get("snmp") or {}).get("hote"), (x.get("snmp") or {}).get("communaute"), x.get("port_admin"),
+                               x.get("mac") if x.get("gere") else None)
+            avant = None if action == "creer" else acces(e)
             if action == "supprimer":
                 for p in ports_de(e):
                     cfg.liberer(e["id"], p)
@@ -1179,14 +1269,19 @@ class Gestionnaire(BaseHTTPRequestHandler):
                 e["modele"] = str(corps["modele"]).strip()[:40]
             if "vitesse" in corps:
                 e["vitesse"] = 1000 if int(corps["vitesse"]) >= 1000 else 100
-            if "ports" in corps and e["style"] != "cisco2960":
-                n = int(corps["ports"])
-                if not 1 <= n <= 52:
-                    raise ValueError("1 à 52 ports")
+            if "ports" in corps and e["style"] not in CISCO:
+                n, maxi = int(corps["ports"]), 4 if e["style"] == "nas2u" else 52
+                if not 1 <= n <= maxi:
+                    raise ValueError(f"1 à {maxi} ports")
                 for p in ports_de(e)[n:]:
                     cfg.liberer(e["id"], p)
                 e["ports"] = n
-            e.setdefault("ports", 8)
+            e.setdefault("ports", 1 if e["style"] == "nas2u" else 8)
+            if "baies" in corps and e["style"] == "nas2u":
+                n = int(corps["baies"])
+                if not 1 <= n <= 16:
+                    raise ValueError("1 à 16 baies")
+                e["baies"] = n
             if "mac" in corps:
                 m = norm_mac(corps["mac"])
                 if m and not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", m):
@@ -1211,11 +1306,10 @@ class Gestionnaire(BaseHTTPRequestHandler):
                     if not re.fullmatch(r"[\x21-\x7e]{1,64}", c):
                         raise ValueError("communauté SNMP invalide")
                     s["communaute"] = c
-            if e["style"] == "cisco2960" and corps.get("port_admin"):
-                if corps["port_admin"] not in ports_cisco():
+            if e["style"] in CISCO and corps.get("port_admin"):
+                if corps["port_admin"] not in ports_de(e):
                     raise ValueError("port d'administration inconnu")
                 e["port_admin"] = corps["port_admin"]
-            acces = lambda x: ((x.get("snmp") or {}).get("hote"), (x.get("snmp") or {}).get("communaute"), x.get("port_admin"))
             if avant and cfg.d.get("admin") and acces(e) != avant and not self._session():
                 raise PermissionError("connecte-toi d'abord dans la fiche du switch pour changer son accès")
             cfg.sauver()
