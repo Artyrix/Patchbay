@@ -13,7 +13,7 @@ browser ──HTTP / SSE──> serveur.py ──SNMP──────> managea
 |---|---|
 | `serveur.py` | collectors, topology, history, HTTP server |
 | `cisco.py` | IOS sessions, parsing, settings with automatic rollback |
-| `agent.py` | broadcasts one machine's counters, and its disks with `--disques` |
+| `agent.py` | broadcasts one machine's counters, its disks with `--disques`, its load with `--systeme` |
 | `statique/app.js` | bay, wiring, left panel |
 | `statique/reglages.js` | Cisco page and terminal |
 
@@ -34,9 +34,10 @@ page. History is kept in memory (900 points per series) and is lost on restart.
 }
 ```
 
-Rack faces (`style`): `generique`, `cisco2960`, `cisco891`, `starlink`, `nas2u`. What differs between the Cisco models
+Rack faces (`style`): `generique`, `cisco2960`, `cisco891`, `starlink`, `nas2u`, `pc2u`, `minipc`. What differs between the Cisco models
 (ports, commands, options) is in `MODELES`, in `cisco.py`. A `nas2u` unit has `baies` (tray count) and a `mac`, which
-links it to the agent running on the NAS; its live disks are in the snapshot under `nas`.
+links it to the agent running on the NAS; its live disks are in the snapshot under `nas`. `pc2u` and `minipc` work the
+same way, under `systeme`. The machine running the server measures itself and needs no agent.
 
 A port holds one cable or one device. When no device is assigned to a managed port and at most three MAC addresses are
 seen there, those devices are placed on it automatically (`"auto": true` in the snapshot; never saved). Version 1

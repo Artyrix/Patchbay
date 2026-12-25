@@ -21,6 +21,8 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 - **Find devices**: ARP table and `nmap` sweep. A device behind an SNMP switch is placed on its port automatically.
 - **Watch a NAS work**: a 2U face with one upright tray per disk. Write and read LEDs, speed, how full each disk is, and a
   plain sentence saying what the NAS is doing.
+- **Watch your computers**: a 2U PC face (load of each core, graphics card, memory, temperatures, fans that spin faster under
+  load) and a mini-PC sitting on its 1U shelf.
 - **Manage a Cisco Catalyst 2960 or C891F router** from its own page: overview and health, connected devices, ports, VLANs, IOS
   commands, running configuration, log.
 - **Serial console in the browser**: works even when the switch has no network. On the C891F face, click the console socket.
@@ -37,6 +39,7 @@ library only, and the page is plain JavaScript: no framework, no build step, no 
 | SNMP v2c | ports, speed, traffic, MAC addresses | a manageable switch |
 | `agent.py` | traffic of one Linux machine | the agent running on that machine |
 | `agent.py --disques` | also reads, writes and free space of each disk | the same, on the NAS |
+| `agent.py --systeme` | also CPU, memory, temperatures and AMD graphics card | the same, on the PC |
 | Starlink dish | internet traffic, latency, loss | a Starlink connection |
 | ARP + `nmap` | which devices are present | nothing |
 

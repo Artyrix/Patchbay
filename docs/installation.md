@@ -80,3 +80,13 @@ the mount point of its largest file system (`/srv/disks/d1` shows as `d1`).
 - Anyone on the network can receive these broadcasts: disk names, models, sizes and speeds.
 - Linux keeps incoming files in memory and writes them in bursts. During a copy, a write LED can stay dark for up to about
   30 seconds; the text then reads "Reçoit des données, encore en mémoire".
+
+## Load of a PC or mini-PC
+
+Same method, with `--systeme` instead of `--disques` (both can be used together) and the face **PC 2U** or **Mini-PC sur
+étagère**. For the user service, the command is
+`ExecStart=/usr/bin/python3 %h/.local/share/tableau-reseau/agent.py --systeme`.
+
+- The machine running Patchbay needs no agent: choose its MAC address and its figures appear.
+- Only AMD graphics cards are read (through `/sys`). Without one, the PC face shows the CPU temperature instead.
+- The fans on the face follow the measured load. They do not show real fan speeds.
