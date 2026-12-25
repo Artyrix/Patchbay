@@ -112,6 +112,29 @@ class Topologie(unittest.TestCase):
         self.assertEqual(A([d("d1", 0, 9e7)], 0, 1e8), "Envoie des fichiers ← d1")
         self.assertEqual(A([d("d1", 0, 9e7), d("d2", 9e7, 0)], 0, 0), "Travail interne : lit d1, écrit d2")
 
+    def test_pc_et_mini_pc(self):
+        mac, moi = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+        self.E.moi = moi
+        for nom, style, m in (("Tour", "pc2u", mac), ("Petit PC", "minipc", moi)):
+            self.assertTrue(self.post("/api/equipement", {"action": "creer", "nom": nom, "style": style, "ports": 1, "mac": m})[1]["ok"])
+        go = 1 << 30
+        recu = {"processeur": "X", "coeurs": [100, 0, 300, 20], "temp": 60, "ram": [8 * go, 32 * go], "allume": 5,
+                "carte": {"charge": 40, "temp": 999, "vram": [go, 16 * go]}}
+        serveur.recevoir_agent(self.E, {"mac": mac, "rx": 0, "tx": 0, "systeme": recu}, "192.0.2.10")
+        s = serveur.construire(self.E)
+        tour, petit = (next(e for e in s["equipements"] if e["id"] == i) for i in ("tour", "petit-pc"))
+        self.assertEqual((tour["etat"], tour["systeme"]["cpu"], tour["systeme"]["carte"]["temp"]), ("en ligne", 55, None))
+        self.assertEqual((petit["etat"], petit["tableau"], petit["systeme"]), ("en ligne", True, None))
+        self.assertFalse({mac, moi} & set(s["appareils"]))
+        with self.assertRaises((KeyError, TypeError, ValueError)):
+            serveur.lire_systeme({"coeurs": ["x"], "ram": [1, 2]})
+
+    def test_mesures_locales(self):
+        S = agent.Systeme()
+        S.lire()
+        m = serveur.lire_systeme(S.lire())
+        self.assertTrue(m["coeurs"] and 0 < m["ram"][0] < m["ram"][1])
+
     def test_suivre_une_mac_demande_la_session(self):
         self.cfg.d["admin"] = {"sel": "00", "hash": "00"}
         self.assertEqual(self.post("/api/equipement", {"action": "modifier", "id": "cisco", "mac": "02:00:00:00:00:66"})[0], 401)

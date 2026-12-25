@@ -40,6 +40,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import agent as agent_local
 import cisco as cisco_admin
 
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -53,8 +54,9 @@ PRESENCE_S = 90       # un appareil vu il y a moins de 90 s est « présent »
 
 TYPES = ["box", "pc", "minipc", "nas", "switch", "telephone", "console", "tv", "imprimante", "serveur",
          "wifi", "inconnu"]
-GENRES = ["switch", "routeur", "box", "parefeu", "wifi", "serveur", "autre"]
-STYLES = ["generique", "cisco2960", "cisco891", "starlink", "nas2u"]
+GENRES = ["switch", "routeur", "box", "parefeu", "wifi", "serveur", "ordinateur", "autre"]
+STYLES = ["generique", "cisco2960", "cisco891", "starlink", "nas2u", "pc2u", "minipc"]
+MACHINES = ("nas2u", "pc2u", "minipc")  # façades reliées à une machine par sa MAC (agent, ou ce serveur)
 CISCO = tuple(cisco_admin.MODELES)     # façades avec une fiche de réglages
 SEUIL_DISQUE = 50e3                    # octets/s : en dessous, un disque est considéré au repos
 
@@ -270,6 +272,7 @@ class Etat:
         self.debits_snmp = {}      # (id, port) -> Debit
         self.hist = {}             # clé -> deque([t, vers, depuis])
         self.hist_demo = {}
+        self.systemes = {}         # mac -> {charge, températures, mémoire…, vu}
         self.cond = threading.Condition()
         self.instantane = b"{}"
         self.instantane_demo = b"{}"
@@ -392,8 +395,11 @@ class Serie:
 def boucle_local(E):
     """Compteurs de la carte réseau du mini-PC (son propre câble)."""
     d = E.debits.setdefault(E.moi, Debit())
+    S = agent_local.Systeme()
     while True:
         try:
+            with E.v:
+                E.systemes[E.moi] = dict(lire_systeme(S.lire()), vu=time.time())
             with open("/proc/net/dev") as f:
                 for l in f:
                     nom, _, reste = l.partition(":")
@@ -574,12 +580,26 @@ def noter_disques(E, mac, recus, t):
     E.disques[mac] = recus
 
 
+def lire_systeme(s):
+    """Mesures d'une machine (agent ou serveur), vérifiées champ par champ."""
+    pct = lambda v: max(0, min(100, int(v)))
+    paire = lambda v: [max(0, int(v[0])), max(0, int(v[1]))]
+    temp = lambda v: int(v) if v is not None and -50 < int(v) < 200 else None
+    c = s.get("carte")
+    return {"processeur": str(s.get("processeur") or "")[:32], "coeurs": [pct(v) for v in s["coeurs"][:64]], "temp": temp(s.get("temp")),
+            "ram": paire(s["ram"]), "allume": max(0, int(s.get("allume") or 0)),
+            "carte": {"charge": pct(c["charge"]), "temp": temp(c.get("temp")), "vram": paire(c["vram"])} if c else None}
+
+
 def recevoir_agent(E, corps, ip):
     mac = norm_mac(corps["mac"])
     if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
         raise ValueError("mac")
     recus = lire_disques(corps["disques"]) if corps.get("disques") else None
+    systeme = lire_systeme(corps["systeme"]) if corps.get("systeme") else None
     with E.v:
+        if systeme:
+            E.systemes[mac] = dict(systeme, vu=time.time())
         if recus is not None:
             noter_disques(E, mac, recus, time.time())
         E.debits.setdefault(mac, Debit()).maj(int(corps["rx"]), int(corps["tx"]))
@@ -777,6 +797,23 @@ def disques_nas(E, mac, demo):
     return res or None
 
 
+def systeme_machine(E, e, mac, demo):
+    """Mesures d'une façade PC ou mini-PC ; None sans mesure récente."""
+    s = E.systemes.get(mac)
+    s = dict(s) if s and time.time() - s["vu"] < 10 else None
+    if demo:
+        pc = e["style"] == "pc2u"
+        go = 1 << 30
+        s = {"processeur": "Démo 8 cœurs" if pc else "Démo 4 cœurs", "temp": 58 if pc else 44, "allume": 90000,
+             "coeurs": [round(min(100, marche(E, f"{e['id']}c{i}", 35 if pc else 12, 8))) for i in range(16 if pc else 4)],
+             "ram": [int((14 if pc else 0.7) * go), (32 if pc else 2) * go],
+             "carte": {"charge": round(min(100, marche(E, e["id"] + "g", 45, 5))), "temp": 61, "vram": [6 * go, 16 * go]} if pc else None}
+    if s:
+        s.pop("vu", None)
+        s["cpu"] = round(sum(s["coeurs"]) / max(1, len(s["coeurs"])))
+    return s
+
+
 def construire(E, demo=False):
     cfg = E.cfg.d
     now = time.time()
@@ -856,9 +893,15 @@ def construire(E, demo=False):
                 if len(cables_eq) == 1 and internet.get("etat") == "en ligne" and internet.get("down") is not None:
                     cables_eq[0].update(lien=True, mesure=True, vers=internet["down"], depuis=internet["up"])
                 detail = "antenne Starlink : " + ("en ligne" if etat == "en ligne" else (internet.get("detail") or "muette"))
-            elif e.get("mac") and now - E.agents.get(norm_mac(e["mac"]), {}).get("vu", 0) < 10 and not e.get("gere"):
-                a, r = E.agents[norm_mac(e["mac"])], E.debits[norm_mac(e["mac"])].lire()
-                etat, detail = "en ligne", f"agent sur la machine ({a['ip']})"
+            elif e.get("mac") and not e.get("gere") and (norm_mac(e["mac"]) == E.moi or now - E.agents.get(norm_mac(e["mac"]), {}).get("vu", 0) < 10):
+                mac = norm_mac(e["mac"])
+                r = E.debits[mac].lire() if mac in E.debits else None
+                if mac == E.moi:
+                    a = {"vitesse": int(E._lire(f"/sys/class/net/{E.iface}/speed", "0") or 0) or None}
+                    etat, detail = "en ligne", "cette machine fait tourner le tableau"
+                else:
+                    a = E.agents[mac]
+                    etat, detail = "en ligne", f"agent sur la machine ({a['ip']})"
                 # l'agent mesure une seule carte : on sait laquelle s'il n'y a qu'une prise, ou une seule de câblée
                 cables_eq = [p for p in ports if any(c[k] == [e["id"], p["id"]] for c in cfg.get("cables", []) for k in ("a", "b"))]
                 prise = ports[0] if len(ports) == 1 else cables_eq[0] if len(cables_eq) == 1 else None
@@ -877,11 +920,13 @@ def construire(E, demo=False):
                 nas = {"baies": max(int(e.get("baies", 8)), len(d or [])), "disques": d or [],
                        "activite": activite_nas(d, *((r[0] / 8, r[1] / 8) if r and not demo else (0, 0))) if d else
                        "Disques inconnus : lance agent.py --disques sur le NAS"}
-                if demo:
-                    etat, detail = "en ligne", "démo : disques simulés"
-            eqs.append({"id": e["id"], "nom": e.get("nom", e["id"]), "nas": nas, "genre": e.get("genre", "switch"),
+            systeme = systeme_machine(E, e, norm_mac(e.get("mac")), demo) if e.get("style") in ("pc2u", "minipc") else None
+            if demo and e.get("style") in MACHINES:
+                etat, detail = "en ligne", "démo : mesures simulées"
+            eqs.append({"id": e["id"], "nom": e.get("nom", e["id"]), "nas": nas, "systeme": systeme,
+                        "tableau": bool(e.get("mac")) and norm_mac(e["mac"]) == E.moi, "genre": e.get("genre", "switch"),
                         "style": e.get("style", "generique"), "gere": bool(e.get("gere")), "modele": e.get("modele", ""),
-                        "vitesse_ports": e.get("vitesse", 1000 if e.get("style") in (*CISCO, "nas2u") else 100),
+                        "vitesse_ports": e.get("vitesse", 1000 if e.get("style") in (*CISCO, *MACHINES) else 100),
                         "mac": e.get("mac"), "etat": etat, "detail": detail, "ports": ports,
                         "snmp_hote": (e.get("snmp") or {}).get("hote") if e.get("gere") else None,
                         "port_admin": e.get("port_admin")})
@@ -1270,13 +1315,13 @@ class Gestionnaire(BaseHTTPRequestHandler):
             if "vitesse" in corps:
                 e["vitesse"] = 1000 if int(corps["vitesse"]) >= 1000 else 100
             if "ports" in corps and e["style"] not in CISCO:
-                n, maxi = int(corps["ports"]), 4 if e["style"] == "nas2u" else 52
+                n, maxi = int(corps["ports"]), 4 if e["style"] in MACHINES else 52
                 if not 1 <= n <= maxi:
                     raise ValueError(f"1 à {maxi} ports")
                 for p in ports_de(e)[n:]:
                     cfg.liberer(e["id"], p)
                 e["ports"] = n
-            e.setdefault("ports", 1 if e["style"] == "nas2u" else 8)
+            e.setdefault("ports", 1 if e["style"] in MACHINES else 8)
             if "baies" in corps and e["style"] == "nas2u":
                 n = int(corps["baies"])
                 if not 1 <= n <= 16:

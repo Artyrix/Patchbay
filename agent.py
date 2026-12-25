@@ -5,11 +5,13 @@ Chaque seconde, diffuse sur le réseau local (broadcast UDP, port 8099) les comp
 de la carte réseau de cette machine. Le mini-PC les reçoit où qu'il soit : aucune
 adresse à configurer. Ne lit que /sys et /proc, n'ouvre aucun port, ne demande aucun droit.
 
-Usage : agent.py [--disques] [interface]     (par défaut : celle de la route par défaut)
+Usage : agent.py [--disques] [--systeme] [interface]     (par défaut : celle de la route par défaut)
 
 --disques ajoute les compteurs de lecture et d'écriture de chaque disque et son remplissage (façade NAS).
 Lire ces compteurs ne réveille pas un disque en veille. Aucun nom de fichier n'est envoyé.
+--systeme ajoute la charge, la température, la mémoire et la carte graphique AMD (façades PC et mini-PC).
 """
+import glob
 import json
 import os
 import re
@@ -73,6 +75,55 @@ def disques():
     return sorted(res, key=lambda d: d["nom"])
 
 
+class Systeme:
+    """Charge et températures de la machine. La charge du processeur est mesurée entre deux lectures."""
+
+    def __init__(self):
+        self.avant = {}
+        nom = re.search(r"model name\s*:\s*(.+)", lire("/proc/cpuinfo"))
+        nom = re.sub(r"\((R|TM)\)|\bCPU\b|@.*|\d+-Core.*|Processor", "", nom.group(1)).replace("AMD ", "") if nom else ""
+        self.nom = " ".join(nom.split())[:32]
+
+    def _charges(self):
+        res = []
+        for l in lire("/proc/stat").splitlines():
+            c = l.split()
+            if not re.fullmatch(r"cpu\d+", c[0]):
+                continue
+            v = [int(x) for x in c[1:9]]
+            total, repos = sum(v), v[3] + v[4]
+            t0, r0 = self.avant.get(c[0], (total, repos))
+            self.avant[c[0]] = (total, repos)
+            res.append(round(100 * (1 - (repos - r0) / (total - t0))) if total > t0 else 0)
+        return [max(0, min(100, x)) for x in res]
+
+    @staticmethod
+    def _temperature(noms, base="/sys/class/hwmon/hwmon*"):
+        for h in sorted(glob.glob(base)):
+            if lire(h + "/name") in noms:
+                t = [int(v) for v in (lire(f) for f in glob.glob(h + "/temp*_input")) if v.isdigit()]
+                if noms[0] == "amdgpu" or lire(h + "/name") == "k10temp":
+                    t = [int(lire(h + "/temp1_input", "0") or 0)]          # la valeur de référence du capteur
+                if t:
+                    return round(max(t) / 1000)
+        return None
+
+    def _carte(self):
+        for d in sorted(glob.glob("/sys/class/drm/card*/device")):
+            if not os.path.exists(d + "/gpu_busy_percent") or lire(d + "/power/runtime_status") == "suspended":
+                continue                                      # une carte endormie n'est pas réveillée
+            n = lambda f: int(lire(d + "/" + f, "0") or 0)
+            return {"charge": n("gpu_busy_percent"), "temp": self._temperature(["amdgpu"], d + "/hwmon/hwmon*"),
+                    "vram": [n("mem_info_vram_used"), n("mem_info_vram_total")]}
+        return None
+
+    def lire(self):
+        m = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in lire("/proc/meminfo").splitlines() if l.split()[1:]}
+        return {"processeur": self.nom, "coeurs": self._charges()[:64], "temp": self._temperature(["k10temp", "zenpower", "coretemp", "cpu_thermal"]),
+                "ram": [m.get("MemTotal", 0) - m.get("MemAvailable", 0), m.get("MemTotal", 0)],
+                "allume": int(float(lire("/proc/uptime", "0").split()[0])), "carte": self._carte()}
+
+
 def paquet(msg):
     """Message en JSON, allégé s'il le faut pour tenir dans un seul paquet."""
     b = json.dumps(msg).encode()
@@ -89,7 +140,8 @@ def paquet(msg):
 def main():
     args = sys.argv[1:]
     avec_disques = "--disques" in args
-    args = [a for a in args if a != "--disques"]
+    systeme = Systeme() if "--systeme" in args else None
+    args = [a for a in args if not a.startswith("--")]
     forcee = args[0] if args else None
     so = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     so.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -114,6 +166,8 @@ def main():
             }
             if avec_disques:
                 msg["disques"] = disques()
+            if systeme:
+                msg["systeme"] = systeme.lire()
             so.sendto(paquet(msg), ("255.255.255.255", PORT))
         except Exception:
             iface = None

@@ -12,8 +12,9 @@ const NOM_TYPE = { box: 'Box / routeur', pc: 'PC', minipc: 'Mini-PC', nas: 'NAS'
   telephone: 'Téléphone', console: 'Console', tv: 'Télé', imprimante: 'Imprimante', serveur: 'Serveur',
   wifi: 'Borne Wi-Fi', inconnu: 'Inconnu' };
 const NOM_GENRE = { switch: 'Switch', routeur: 'Routeur', box: 'Box internet', parefeu: 'Pare-feu',
-  wifi: 'Point d\'accès Wi-Fi', serveur: 'Serveur', autre: 'Autre' };
-const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', cisco891: 'Cisco C891F (routeur)', starlink: 'Starlink', nas2u: 'NAS 2U (disques)' };
+  wifi: 'Point d\'accès Wi-Fi', serveur: 'Serveur', ordinateur: 'Ordinateur', autre: 'Autre' };
+const NOM_STYLE = { generique: 'Générique', cisco2960: 'Cisco Catalyst 2960', cisco891: 'Cisco C891F (routeur)', starlink: 'Starlink', nas2u: 'NAS 2U (disques)', pc2u: 'PC 2U', minipc: 'Mini-PC sur étagère' };
+const GENRE_FACADE = { nas2u: 'serveur', pc2u: 'ordinateur', minipc: 'ordinateur', cisco891: 'routeur', starlink: 'box' };
 // façades Cisco : ports fixes, port du tableau par défaut, et fiche de réglages
 const suite = (n, f) => [...Array(n).keys()].map(f);
 const CISCOS = { cisco2960: { ports: suite(48, i => 'Fa0/' + (i + 1)).concat('Gi0/1', 'Gi0/2'), admin: 'Fa0/48' },
@@ -395,6 +396,107 @@ function facadeNas(g, eq, Y) {
   const { ports } = grillePorts(g, eq, Y, H, { etiquette: id => 'LAN ' + id });
   return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, nas: { pwr, activite, lcd, disques, pts: [] } };
 }
+/* Ventilateur : les pales tournent dans boucle(), d'autant plus vite que la machine travaille */
+function ventilateur(g, cx, cy, r, coul) {
+  el('circle', { cx, cy, r, fill: '#0a0c10', stroke: '#39414b', 'stroke-width': 2 }, g);
+  if (coul) el('circle', { cx, cy, r: r - 5, fill: 'none', stroke: coul, 'stroke-width': 2, opacity: .45 }, g);
+  const G = el('g', {}, g), n = r > 40 ? 9 : 7, R = r - 9;
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const a = i / n * 2 * Math.PI, p = (ray, da) => `${(ray * Math.cos(a + da)).toFixed(1)},${(ray * Math.sin(a + da)).toFixed(1)}`;
+    d += `M${p(R * .25, 0)} Q${p(R * .7, -.05)} ${p(R, .32)} L${p(R, .72)} Q${p(R * .65, .42)} ${p(R * .25, .45)} Z `;
+  }
+  el('path', { d, fill: '#2b323b', stroke: '#434d58', 'stroke-width': .8 }, G);
+  el('circle', { r: R * .28, fill: '#1a1f25', stroke: '#434d58' }, G);
+  return { G, cx, cy, a: Math.random() * 360 };
+}
+const libMemoire = v => octets(v).replace(/^(\S+) (.)o$/, '$1 $2o');
+
+/* PC 2U : deux ventilateurs, une barre par cœur logique, la carte graphique derrière une vitre */
+function facadePc(g, eq, Y) {
+  const H = 212, s = eq.systeme, nb = s ? s.coeurs.length : 8, C = COULEUR.pc;
+  oreilles(g, Y, H);
+  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: 'url(#g-simple)', stroke: '#0c0d10', 'stroke-width': 1.5, class: 'fond-rack' }, g);
+  const deco = el('g', { 'pointer-events': 'none' }, g);
+  el('rect', { x: 32, y: Y + 4, width: W - 64, height: 3, rx: 1.5, fill: '#fff', opacity: .05 }, deco);
+  txt(deco, 50, Y + 42, coupe(eq.nom, 22), { fill: '#e6eaee', 'font-size': 22, 'font-weight': 700 });
+  txt(deco, 50, Y + 62, coupe([eq.modele, s && s.processeur].filter(Boolean).join(' · ') || 'Ordinateur', 60), { fill: '#8a919b', 'font-size': 11.5 });
+  const pwr = el('circle', { cx: 56, cy: Y + 83, r: 4.2, fill: C_LED_OFF }, deco), phrase = txt(deco, 68, Y + 87, '', { fill: '#d5dde5', 'font-size': 13 });
+  const lcd = ecranLcd(deco, 46, Y + 106, ['PROCESSEUR', s && !s.carte ? 'TEMP.' : 'GRAPHIQUE', 'MÉMOIRE'], 'PROC. 30 S');
+  // ventilateurs
+  el('rect', { x: 600, y: Y + 13, width: 340, height: H - 26, rx: 6, fill: '#101317', stroke: '#000' }, deco);
+  const vents = [688, 852].map(cx => ventilateur(deco, cx, Y + H / 2, 76, C));
+  // vitre : cœurs et carte graphique
+  el('rect', { x: 954, y: Y + 13, width: 416, height: H - 26, rx: 6, fill: '#07090c', stroke: '#39414b', 'stroke-width': 1.5 }, deco);
+  txt(deco, 972, Y + 33, `CŒURS (${nb})`, { fill: '#8a919b', 'font-size': 9.5, 'font-weight': 700, 'letter-spacing': 1 });
+  const zone = 172, pas = zone / nb, lb = Math.max(1.5, Math.min(16, pas - 2.5)), haut = 128, yb = Y + 42, barres = [];
+  for (let i = 0; i < nb; i++) {
+    const x = 972 + i * pas;
+    el('rect', { x, y: yb, width: lb, height: haut, rx: 1.5, fill: '#141920' }, deco);
+    barres.push(el('rect', { x, y: yb + haut, width: lb, height: 0, rx: 1.5, fill: C }, deco));
+  }
+  const tcpu = txt(deco, 972, Y + 187, '', { fill: '#aab4bf', 'font-size': 11 });
+  let carte = null;
+  if (!s || s.carte) {
+    txt(deco, 1168, Y + 33, 'CARTE GRAPHIQUE', { fill: '#8a919b', 'font-size': 9.5, 'font-weight': 700, 'letter-spacing': 1 });
+    el('rect', { x: 1168, y: Y + 46, width: 186, height: 76, rx: 6, fill: '#1d2229', stroke: '#4b545f', 'stroke-width': 1.2 }, deco);
+    el('rect', { x: 1168, y: Y + 46, width: 186, height: 3, rx: 1.5, fill: C, opacity: .6 }, deco);
+    for (let i = 0; i < 14; i++) el('rect', { x: 1190 + i * 8, y: Y + 122, width: 5, height: 5, fill: '#a8893c', opacity: .7 }, deco);
+    vents.push(...[1214, 1308].map(cx => Object.assign(ventilateur(deco, cx, Y + 85, 32), { gpu: true })));
+    const jauge = (y, lib) => {
+      txt(deco, 1168, y, lib, { fill: '#8a919b', 'font-size': 10 });
+      el('rect', { x: 1206, y: y - 7, width: 90, height: 6, rx: 3, fill: '#141920' }, deco);
+      return [el('rect', { x: 1206, y: y - 7, width: 0, height: 6, rx: 3, fill: C }, deco), txt(deco, 1354, y, '', { fill: '#d5dde5', 'font-size': 10.5, 'text-anchor': 'end' })];
+    };
+    carte = { charge: jauge(Y + 148, 'Charge'), vram: jauge(Y + 167, 'VRAM'), temp: txt(deco, 1168, Y + 187, '', { fill: '#aab4bf', 'font-size': 11 }) };
+  }
+  const { ports } = grillePorts(g, eq, Y, H, { etiquette: id => 'LAN ' + id });
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, lcd, vents, barres, tcpu, carte, yb, haut } };
+}
+
+/* Mini-PC : le petit boîtier posé sur une étagère 1U perforée */
+function facadeMiniPc(g, eq, Y) {
+  const H = 104, C = COULEUR.minipc;
+  oreilles(g, Y, H);
+  el('rect', { x: 26, y: Y, width: W - 52, height: H, rx: 4, fill: '#0b0e12', stroke: '#0c0d10', 'stroke-width': 1.5, class: 'fond-rack' }, g);
+  const deco = el('g', { 'pointer-events': 'none' }, g);
+  el('rect', { x: 27, y: Y + H - 15, width: W - 54, height: 14, rx: 2, fill: 'url(#g-simple)' }, deco);        // rebord de l'étagère
+  el('rect', { x: 40, y: Y + H - 12, width: W - 80, height: 8, fill: 'url(#p-trous)', opacity: .9 }, deco);
+  txt(deco, 50, Y + 36, coupe(eq.nom, 22), { fill: '#e6eaee', 'font-size': 19, 'font-weight': 700 });
+  txt(deco, 50, Y + 54, coupe([eq.modele, eq.systeme && eq.systeme.processeur].filter(Boolean).join(' · ') || 'Mini-PC', 40), { fill: '#8a919b', 'font-size': 11 });
+  const phrase = txt(deco, 50, Y + 75, '', { fill: '#bdc6cf', 'font-size': 11.5 });
+  // le boîtier : bouton, USB, HDMI, ailettes
+  el('ellipse', { cx: 565, cy: Y + H - 15, rx: 135, ry: 4, fill: '#000', opacity: .6 }, deco);
+  el('rect', { x: 440, y: Y + 24, width: 250, height: 62, rx: 9, fill: 'url(#g-tiroir)', stroke: '#4b545f', 'stroke-width': 1.2 }, deco);
+  el('rect', { x: 446, y: Y + 28, width: 238, height: 2, rx: 1, fill: '#fff', opacity: .09 }, deco);
+  el('circle', { cx: 466, cy: Y + 55, r: 9, fill: '#12161b', stroke: '#5b6672', 'stroke-width': 1.2 }, deco);
+  const pwr = el('circle', { cx: 466, cy: Y + 55, r: 3.4, fill: C_LED_OFF }, deco);
+  for (const x of [494, 524]) { el('rect', { x, y: Y + 49, width: 22, height: 12, rx: 1.5, fill: '#06080a', stroke: '#6b7683', 'stroke-width': 1 }, deco); el('rect', { x: x + 3, y: Y + 51, width: 16, height: 4, fill: '#2d6fb5' }, deco); }
+  el('path', { d: `M556,${Y + 49} h28 v7 l-4,5 h-20 l-4,-5 Z`, fill: '#06080a', stroke: '#6b7683', 'stroke-width': 1 }, deco);
+  for (let i = 0; i < 9; i++) el('rect', { x: 604 + i * 8, y: Y + 40, width: 3.5, height: 30, rx: 1.7, fill: '#0c0f13' }, deco);
+  for (const x of [462, 652]) el('rect', { x, y: Y + 86, width: 16, height: 3.5, rx: 1, fill: '#050608' }, deco);
+  const lcd = ecranLcd(deco, 780, Y + 7, ['PROCESSEUR', 'TEMP.', 'MÉMOIRE'], 'PROC. 30 S');
+  const { ports } = grillePorts(g, eq, Y - 8, H, { etiquette: id => 'LAN ' + id });
+  return { ports, h: H, leds: {}, cadre: { x: 26, y: Y, w: W - 52, h: H }, machine: { pwr, phrase, lcd } };
+}
+const chaleur = (v, C) => v > 90 ? '#ff5a5a' : v > 70 ? '#ffc04d' : C;
+function majMachine(e, f) {
+  const k = f.machine, s = e.systeme, vivant = e.etat === 'en ligne' || e.etat === 'présent';
+  k.pwr.setAttribute('fill', vivant ? C_VERT : C_LED_OFF);
+  k.pwr.setAttribute('filter', vivant ? 'url(#f-lueur)' : '');
+  const pct = v => v != null ? Math.round(v) + ' %' : [null, '%'], deg = v => v != null ? v + ' °C' : [null, '°C'], ram = s && s.ram[1] ? 100 * s.ram[0] / s.ram[1] : null;
+  k.lcd([pct(s && s.cpu), e.style === 'minipc' || (s && !s.carte) ? deg(s && s.temp) : pct(s && s.carte && s.carte.charge), pct(ram)], (NAS_PTS[e.id] || []).map(p => p || 0), !!s);
+  k.phrase.textContent = !vivant ? 'Éteint ou injoignable' : !s ? 'Mesures absentes : lance agent.py --systeme' : e.tableau ? 'Fait tourner ce tableau · allumé ' + duree(s.allume) : 'Allumé depuis ' + duree(s.allume);
+  for (const v of k.vents || []) v.tours = s ? .08 + (v.gpu ? s.carte ? s.carte.charge : 0 : s.cpu) / 100 * 1.4 : 0;
+  if (!k.barres) return;
+  k.barres.forEach((b, i) => { const c = s ? s.coeurs[i] || 0 : 0, t = c / 100 * k.haut; b.setAttribute('y', k.yb + k.haut - t); b.setAttribute('height', t); b.setAttribute('fill', chaleur(c, COULEUR.pc)); });
+  k.tcpu.textContent = s && s.temp != null ? `Processeur ${s.temp} °C` : '';
+  if (k.carte && s && s.carte) {
+    const c = s.carte, v = c.vram[1] ? 100 * c.vram[0] / c.vram[1] : 0;
+    for (const [[barre, t], p, lib] of [[k.carte.charge, c.charge, c.charge + ' %'], [k.carte.vram, v, libMemoire(c.vram[0])]]) { barre.setAttribute('width', p * .9); barre.setAttribute('fill', chaleur(p, COULEUR.pc)); t.textContent = lib; }
+    k.carte.temp.textContent = c.temp != null ? `Carte ${c.temp} °C` : '';
+  }
+}
 const total = (L, k) => L.some(d => d[k] != null) ? L.reduce((s, d) => s + (d[k] || 0), 0) : null;
 function remplissage(L) { const t = total(L, 'total'), l = total(L, 'libre'); return t && l != null ? (t - l) / t : null; }
 function majNas(e, f) {
@@ -422,12 +524,12 @@ function majNas(e, f) {
       + (p != null ? `\nrempli à ${Math.round(p * 100)} %, ${octets(d.libre)} libres` : '');
   }
 }
-const NAS_PTS = {};      // écriture totale des 30 dernières secondes, par NAS
+const NAS_PTS = {};      // 30 dernières secondes, par rack : écriture totale (NAS) ou charge du processeur (PC)
 
 /* ------------------------------------------------------------------ scène */
 function signature(snap) {
   return JSON.stringify([snap.demo, S.selCle,
-    snap.equipements.map(e => [e.id, e.nom, e.style, e.genre, e.gere, e.modele, e.vitesse_ports, e.ports.length, e.nas && [e.nas.baies, e.nas.disques.map(d => d.nom)],
+    snap.equipements.map(e => [e.id, e.nom, e.style, e.genre, e.gere, e.modele, e.vitesse_ports, e.ports.length, e.nas && [e.nas.baies, e.nas.disques.map(d => d.nom)], e.systeme && [e.systeme.processeur, e.systeme.coeurs.length, !!e.systeme.carte],
       ['hors ligne', 'snmp muet', 'absent', 'snmp absent'].includes(e.etat) ? e.etat : '',
       e.ports.map(p => [p.appareils, p.plusieurs || 0])]),
     snap.cables.map(c => [c.id, c.a, c.b, c.couleur]),
@@ -467,7 +569,7 @@ function construireScene(snap) {
   // 1. façades, dessinées à l'origine puis posées à leur hauteur une fois les câbles comptés
   snap.equipements.forEach((e, rang) => {
     const g = el('g', { class: 'rack' + (S.sel && S.sel.type === 'eq' && S.sel.id === e.id ? ' sel' : ''), 'data-eq': e.id }, gRacks);
-    const f = ({ cisco2960: facadeCisco, cisco891: facadeRouteur, starlink: facadeStarlink, nas2u: facadeNas }[e.style] || facadeGenerique)(g, e, 0);
+    const f = ({ cisco2960: facadeCisco, cisco891: facadeRouteur, starlink: facadeStarlink, nas2u: facadeNas, pc2u: facadePc, minipc: facadeMiniPc }[e.style] || facadeGenerique)(g, e, 0);
     if (e.etat === 'hors ligne' || e.etat === 'snmp muet' || e.etat === 'absent') g.setAttribute('opacity', .6);
     if (e.gere && e.etat !== 'en ligne') tampon(g, f.cadre, e.etat);
     boutonEditer(g, e, f);
@@ -581,7 +683,7 @@ function goulotte(g, x, y, w, hh) {
 
 /* ------------------------------------------------------------------ racks : bouton Éditer, déplacement à la souris */
 function boutonEditer(g, e, f) {
-  const [x, y] = { cisco2960: [238, 28], cisco891: [306, 40], starlink: [400, 40], nas2u: [502, 28] }[e.style] || [274, f.h - 35];
+  const [x, y] = { cisco2960: [238, 28], cisco891: [306, 40], starlink: [400, 40], nas2u: [502, 28], pc2u: [502, 28], minipc: [330, 22] }[e.style] || [274, f.h - 35];
   const B = el('g', { class: 'b-editer', transform: `translate(${x},${y})` }, g);
   el('rect', { width: 64, height: 21, rx: 5 }, B);
   txt(B, 32, 14.5, 'Éditer', { 'font-size': 11.5, 'text-anchor': 'middle' });
@@ -812,6 +914,7 @@ function majScene(snap) {
       }
     }
     if (f.nas && e.nas) majNas(e, f);
+    if (f.machine) majMachine(e, f);
     if (f.starlink) {
       const n = snap.internet || {}, ok = n.etat === 'en ligne', k = f.starlink;
       k.pastille.setAttribute('fill', ok ? '#3ecf5a' : '#e5484d');
@@ -866,6 +969,10 @@ function boucle(t) {
       let on = false;
       if (l.act >= 5e4) { l.minuteur -= dt; if (l.minuteur <= 0) { l.on = !l.on; l.minuteur = (0.5 / frequence(l.act * 2)) * (0.55 + 0.9 * Math.random()); } on = l.on; }
       if (on !== l.affiche) { l.affiche = on; l.el.setAttribute('fill', on ? l.coul : C_LED_OFF); l.el.setAttribute('filter', on ? 'url(#f-lueur)' : ''); }
+    }
+    for (const f of S.geo.eq.values()) if (f.machine) for (const v of f.machine.vents || []) {
+      v.a = (v.a + (v.tours || 0) * 360 * dt) % 360;
+      v.G.setAttribute('transform', `translate(${v.cx},${v.cy}) rotate(${v.a.toFixed(1)})`);
     }
     for (const L of S.liens) {
       if (!L.present) continue;
@@ -1037,8 +1144,8 @@ function formEq(e) {
   const styleChange = () => {
     const C = CISCOS[c.style.value];
     if (C) { c.admin.replaceChildren(...C.ports.map(p => h('option', { value: p }, p))); c.admin.value = e && e.style === c.style.value && e.port_admin || C.admin; }
-    if (!e && c.style.value === 'nas2u') { c.ports.value = 1; c.genre.value = 'serveur'; }
-    if (!e && c.style.value === 'cisco891') c.genre.value = 'routeur';
+    if (!e && GENRE_FACADE[c.style.value]) c.genre.value = GENRE_FACADE[c.style.value];
+    if (!e && ['nas2u', 'pc2u', 'minipc'].includes(c.style.value)) c.ports.value = 1;
   };
   const maj = () => { zPorts.hidden = !!CISCOS[c.style.value]; zAdmin.hidden = !zPorts.hidden; zBaies.hidden = c.style.value !== 'nas2u'; zSnmp.forEach(z => { z.hidden = !c.gere.checked; }); };
   c.style.addEventListener('change', () => { styleChange(); maj(); }); styleChange(); c.gere.addEventListener('change', maj); maj();
@@ -1074,7 +1181,7 @@ function propEq(sel) {
   const etat = h('span'), detail = h('div', { class: 'p-note' });
   S.live = () => { const x = e2(); etat.replaceChildren(pastilleEtat(x.etat), ' ' + x.etat); detail.textContent = x.detail + ` · ${x.actifs} lien(s) actif(s)`; if (D) D.maj(); T.maj(); };
   const fiche = CISCOS[e.style] ? h('button', { class: 'principal large', onclick: () => ouvrirReglages('apercu') }, 'Ouvrir la fiche Cisco') : null;
-  const D = e.nas ? listeDisques(e2) : null;
+  const D = e.nas ? listeDisques(e2) : 'pc2u minipc'.includes(e.style) ? infosMachine(e2) : null;
   return [h('h2', null, e.nom), h('div', { class: 'p-sous-titre' }, etat), detail, fiche,
     fiche ? h('p', { class: 'p-note' }, 'Console série, appareils connectés, statistiques, ports, VLAN, configuration et journal.') : null, D && D.bloc, T.bloc,
     h('div', { class: 'p-bloc' }, h('h3', null, 'Propriétés'), F.champs,
@@ -1084,6 +1191,18 @@ function propEq(sel) {
           if (!confirm(`Retirer « ${e.nom} » de la baie ? Ses câbles et branchements seront enlevés.`)) return;
           const r = await poster('/api/equipement', { action: 'supprimer', id: e.id }); if (r.ok) selectionner(null); else msg.ko(r.erreur);
         } }, 'Retirer de la baie')), msg.el)];
+}
+
+/* -- mesures d'un PC ou d'un mini-PC */
+function infosMachine(eq) {
+  const t = h('table', { class: 'infos' });
+  return { bloc: t, maj: () => {
+    const s = eq().systeme, sur = p => `${libMemoire(p[0])} sur ${libMemoire(p[1])}`;
+    t.replaceChildren(...(!s ? [['Mesures', 'absentes : lance agent.py --systeme sur la machine']] : [['Processeur', s.processeur || '—'],
+      ['Charge', `${s.cpu} % (${s.coeurs.length} cœurs logiques)`], ['Température', s.temp == null ? '—' : s.temp + ' °C'], ['Mémoire', sur(s.ram)],
+      s.carte && ['Carte graphique', `${s.carte.charge} %` + (s.carte.temp == null ? '' : ` · ${s.carte.temp} °C`)], s.carte && ['Mémoire graphique', sur(s.carte.vram)],
+      ['Allumé depuis', duree(s.allume)]]).filter(Boolean).map(([a, b]) => h('tr', null, h('td', null, a), h('td', null, b))));
+  } };
 }
 
 /* -- disques d'un NAS */
@@ -1274,7 +1393,7 @@ function appliquer(snap) {
   const premier = !S.snap;
   appliquerOrdre(snap);
   S.snap = snap;
-  for (const e of snap.equipements) if (e.nas) { const L = NAS_PTS[e.id] = NAS_PTS[e.id] || []; L.push(total(e.nas.disques, 'ecriture')); if (L.length > 30) L.shift(); }
+  for (const e of snap.equipements) if (e.nas || e.systeme) { const L = NAS_PTS[e.id] = NAS_PTS[e.id] || []; L.push(e.nas ? total(e.nas.disques, 'ecriture') : e.systeme.cpu); if (L.length > 30) L.shift(); }
   majScene(snap);
   const n = snap.internet || {};
   if (!NET.charge) { NET.charge = true; historique('internet').then(p => { NET.pts = p.map(x => [x[0], x[1], x[2]]).concat(NET.pts); }); }
