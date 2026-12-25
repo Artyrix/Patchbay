@@ -689,7 +689,7 @@ function construireScene(snap) {
     for (const p of e.ports) {
       const gp = f.ports.get(p.id);
       if (!gp) continue;
-      gp.etat = { on: false, minuteur: 0 };
+      gp.etat = { on: false, minuteur: 0, trou: 0, suivi: false };
       const z = el('rect', { x: gp.x - 3, y: gp.y - 3, width: gp.w + 6, height: gp.h + 6, rx: 3, fill: 'transparent',
         class: 'zone', 'data-eq': e.id, 'data-port': p.id }, gZones);
       gp.zone = z; gp.titre = el('title', {}, z);
@@ -818,7 +818,7 @@ function ajouterLien(gCables, o) {
   const zone = el('path', { d: o.d, fill: 'none', stroke: 'transparent', 'stroke-width': VOIE, class: 'prise-cable' }, gCables);
   zone.addEventListener('click', () => selectionner(o.sel));
   const L = Object.assign(o, { path, long: path.getTotalLength(), present });
-  if (present) L.cometes = [comete(o.d, true), comete(o.d, false)];
+  if (present) L.flux = [flux(o.d, true), flux(o.d, false)];
   S.liens.push(L);
   return L;
 }
@@ -948,6 +948,7 @@ function majScene(snap) {
     if (L.cable) { const c = snap.cables.find(x => x.id === L.cable.id) || {}; L.vers = c.ab; L.depuis = c.ba; }
     else { const a = snap.appareils[L.mac] || {}; L.vers = a.present === false ? null : a.vers; L.depuis = a.present === false ? null : a.depuis; }
     const act = Math.max(L.vers || 0, L.depuis || 0);
+    if (L.flux) for (const pg of L.plugs) if (pg.etat) pg.etat.suivi = act > 0;
     const sel = S.sel && ((L.sel.type === 'cable' && S.sel.type === 'cable' && S.sel.id === L.sel.id) || (L.sel.type === 'app' && S.sel.type === 'app' && S.sel.mac === L.mac));
     L.path.setAttribute('opacity', !L.present ? .2 : sel ? .8 : act > 0 ? .42 : .34);
     L.path.setAttribute('stroke-width', sel ? 6 : 4.4);
@@ -973,6 +974,7 @@ function boucle(t) {
       if (!e) continue;
       let allume;
       if (!e.lien) allume = false;
+      else if (e.suivi) { allume = e.trou <= 0; e.trou -= dt; }   // s'éteint à chaque passage dans le câble
       else if (e.act > 0) {
         e.minuteur -= dt;
         if (e.minuteur <= 0) { e.on = !e.on; e.minuteur = (0.5 / frequence(e.act)) * (0.55 + 0.9 * Math.random()); }
@@ -994,35 +996,49 @@ function boucle(t) {
       v.a = (v.a + (v.tours || 0) * 360 * dt) % 360;
       v.G.setAttribute('transform', `translate(${v.cx},${v.cy}) rotate(${v.a.toFixed(1)})`);
     }
-    for (const L of S.liens) if (L.cometes) { avancer(L.cometes[0], L, L.vers || 0, dt); avancer(L.cometes[1], L, L.depuis || 0, dt); }
+    for (const L of S.liens) if (L.flux) { avancer(L.flux[0], L, L.vers || 0, dt); avancer(L.flux[1], L, L.depuis || 0, dt); }
   }
   requestAnimationFrame(boucle);
 }
-/* Trafic : une seule comète par sens et par câble, dessinée dans la gaine. Le débit la rend plus longue,
-   plus rapide et plus fréquente, mais n'en ajoute jamais une deuxième : un câble chargé reste lisible. */
-const TRAINEE = [1, .74, .52, .34, .2];   // couches superposées, tête commune : la queue s'estompe
-function comete(d, vers) {
-  const G = el('g', { fill: 'none', visibility: 'hidden' }, S.gPaquets);
-  const couches = TRAINEE.map(k => ({ k, e: el('path', { d, stroke: vers ? C_VERS : C_DEPUIS, 'stroke-width': 2.4, opacity: .34 }, G) }));
-  couches.push({ k: .1, e: el('path', { d, stroke: '#fff', 'stroke-width': 1.6, opacity: .95 }, G) });
-  return { G, couches, vers, tete: null, attente: Math.random() * 1.2, q: 0, v: 0 };
+/* Trafic : des traits courts et très rapides dans la gaine, au rythme du débit mesuré. Les départs sont irréguliers,
+   comme de vrais paquets, et chaque trait fait clignoter la LED des deux ports. Un trait représente un paquet de
+   données et non une trame : à 100 Mb/s il en passe près de 10 000 par seconde, aucun écran ne peut les montrer. */
+const VITESSE = 3500;                    // unités du dessin par seconde
+const ECART = 16, TROU_LED = .04;        // vide minimal entre deux traits ; durée d'extinction de la LED (s)
+const passages = r => r > 0 ? 1.2 * (r / 1e4) ** .32 : 0;   // par seconde : 35 kb/s = 2, 1 Mb/s = 5, 60 Mb/s = 19, au-delà, presque continu
+const COUCHES = [[1, 2.4, .4], [.55, 2.4, .6], [.16, 1.6, .95]];   // part du trait depuis la tête, épaisseur, opacité
+function flux(d, vers) {
+  const coul = vers ? C_VERS : C_DEPUIS;
+  const couches = COUCHES.map(([k, ep, op], i) => ({ k, e: el('path', { d, fill: 'none', visibility: 'hidden',
+    stroke: i === 2 ? '#fff' : coul, 'stroke-width': ep, opacity: op }, S.gPaquets) }));
+  return { couches, vers, traits: [], attente: Math.random() * .5, visible: false };
 }
+function clignoter(pg) { if (pg && pg.etat && pg.etat.trou <= -TROU_LED) pg.etat.trou = TROU_LED; }
 function avancer(c, L, debitBits, dt) {
-  if (c.tete === null) {
-    if (!(debitBits > 0)) return;
-    c.attente -= dt;
-    if (c.attente > 0) return;
-    const n = Math.min(1, Math.log10(1 + debitBits / 1e3) / 6);   // 0 = rien, 1 = 1 Gb/s
-    c.q = Math.min(L.long * .6, 60 + 200 * n);
-    c.v = Math.min(1100 + 1900 * n, (L.long + c.q) / .3);         // unités/s ; jamais moins de 0,3 s, sinon invisible
-    c.attente = (.12 + 1.8 * (1 - n) ** 2) * (.7 + .6 * Math.random());
-    c.tete = 0;
-    for (const { k, e } of c.couches) e.setAttribute('stroke-dasharray', `${(c.q * k).toFixed(1)} ${(L.long + 2 * c.q).toFixed(1)}`);
-    c.G.setAttribute('visibility', 'visible');
+  const [depart, arrivee] = c.vers ? L.plugs : [L.plugs[1], L.plugs[0]], T = L.long;
+  for (const t of c.traits) { t.x += VITESSE * dt; if (!t.arrive && t.x >= T) { t.arrive = true; clignoter(arrivee); } }
+  while (c.traits.length && c.traits[0].x - c.traits[0].q >= T) c.traits.shift();
+  const f = passages(debitBits);
+  if (f > 0) {
+    c.attente = Math.min(c.attente, 4 / f) - dt;   // le débit remonte : on n'attend pas la fin d'une longue pause
+    while (c.attente <= 0) {
+      const q = (45 + 7 * Math.log10(1 + debitBits / 1e3)) * (.75 + .5 * Math.random()), mini = (q * 1.3 + ECART) / VITESSE;
+      c.traits.push({ x: -c.attente * VITESSE, q, arrive: false });
+      clignoter(depart);
+      c.attente += mini - Math.log(1 - Math.random()) * Math.max(0, 1 / f - mini);
+    }
   }
-  c.tete += c.v * dt;
-  if (c.tete >= L.long + c.q) { c.tete = null; c.G.setAttribute('visibility', 'hidden'); return; }
-  for (const { k, e } of c.couches) e.setAttribute('stroke-dashoffset', (c.vers ? c.q * k - c.tete : c.tete - L.long).toFixed(1));
+  const visible = c.traits.length > 0;
+  if (visible !== c.visible) { c.visible = visible; for (const { e } of c.couches) e.setAttribute('visibility', visible ? 'visible' : 'hidden'); }
+  if (!visible) return;
+  // un seul chemin par couche : tous les traits tiennent dans son motif de tirets
+  for (const { k, e } of c.couches) {
+    const bouts = c.traits.map(t => [Math.max(0, t.x - t.q * k), Math.min(T, t.x)]).filter(b => b[1] > b[0]);
+    if (!c.vers) bouts.forEach(b => { [b[0], b[1]] = [T - b[1], T - b[0]]; }); else bouts.reverse();
+    let fin = 0, motif = '0';
+    for (const [a, b] of bouts) { motif += ` ${Math.max(0, a - fin).toFixed(1)} ${(b - Math.max(a, fin)).toFixed(1)}`; fin = b; }
+    e.setAttribute('stroke-dasharray', motif + ` ${(2 * T).toFixed(0)}`);
+  }
 }
 
 /* ------------------------------------------------------------------ graphes */
