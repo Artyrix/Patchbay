@@ -21,7 +21,7 @@ const CISCOS = { cisco2960: { ports: suite(48, i => 'Fa0/' + (i + 1)).concat('Gi
   cisco891: { ports: suite(9, i => 'Gi' + i).concat('Fa0'), admin: 'Gi3' } };
 
 const S = { snap: null, demo: new URLSearchParams(location.search).get('demo') === '1', es: null, sel: null, selCle: null, onglet: 'reseau', geo: null, sig: '',
-  liens: [], particules: [], pool: [], drag: null, live: null, sigListe: '', selPts: [] };
+  liens: [], drag: null, live: null, sigListe: '', selPts: [] };
 
 /* ------------------------------------------------------------------ utilitaires */
 function el(tag, attrs, parent) {
@@ -591,10 +591,10 @@ function construireScene(snap) {
   svg.textContent = '';
   svg.classList.remove('range');
   const gGoulotte = el('g', { 'pointer-events': 'none' }, svg), gRacks = el('g', {}, svg), gCables = el('g', { class: 'cables' }, svg);
-  const gZones = el('g', { class: 'zones' }, svg), gPaquets = el('g', { class: 'paquets', filter: 'url(#f-paquet)', 'pointer-events': 'none' }, svg);
+  const gZones = el('g', { class: 'zones' }, svg), gPaquets = el('g', { class: 'paquets', 'pointer-events': 'none' }, svg);
   const gCartes = el('g', { class: 'cartes' }, svg);
   S.gTemp = el('g', { 'pointer-events': 'none' }, svg);
-  S.gPaquets = gPaquets; S.particules = []; S.pool = []; S.liens = [];
+  S.gPaquets = gPaquets; S.liens = [];
   const geo = { eq: new Map(), cartes: new Map() };
 
   // 1. façades, dessinées à l'origine puis posées à leur hauteur une fois les câbles comptés
@@ -813,11 +813,12 @@ function ajouterLien(gCables, o) {
     el('rect', { x: pg.x + 9, y: pg.ly + 6, width: pg.w - 18, height: pg.h - 12, rx: 1, fill: '#000', opacity: .25, 'pointer-events': 'none' }, pg.g);
   }
   el('path', { d: o.d, fill: 'none', stroke: '#000', 'stroke-width': 6, opacity: .45, 'stroke-linecap': 'round', 'pointer-events': 'none' }, gCables);
-  const path = el('path', { d: o.d, fill: 'none', stroke: o.coul, 'stroke-width': 3.4, opacity: present ? .55 : .2, 'pointer-events': 'none',
+  const path = el('path', { d: o.d, fill: 'none', stroke: o.coul, 'stroke-width': 4.4, opacity: present ? .42 : .2, 'pointer-events': 'none',
     'stroke-linecap': 'round', 'stroke-dasharray': present ? (o.auto ? '2 6' : '') : '6 6' }, gCables);
   const zone = el('path', { d: o.d, fill: 'none', stroke: 'transparent', 'stroke-width': VOIE, class: 'prise-cable' }, gCables);
   zone.addEventListener('click', () => selectionner(o.sel));
-  const L = Object.assign(o, { path, pts: echantillonner(path, 240), long: Math.min(2.6, Math.max(1, path.getTotalLength() / 550)), accV: Math.random(), accD: Math.random(), present });
+  const L = Object.assign(o, { path, long: path.getTotalLength(), present });
+  if (present) L.cometes = [comete(o.d, true), comete(o.d, false)];
   S.liens.push(L);
   return L;
 }
@@ -839,17 +840,6 @@ function carte(g, c, cw, ch) {
   txt(G, cw - 10, 79, (a.auto ? 'détecté · ' : '') + libellePort(eqDe(a.branche[0]), a.branche[1]), { fill: '#4f5b68', 'font-size': 9.5, 'text-anchor': 'end' });
   G.addEventListener('pointerdown', ev => debutGlisser(ev, { genre: 'carte', mac: a.mac, x: c.x + cw / 2, y: c.y }));
   c.G = G; c.tv = tv; c.td = td; c.tn = tn;
-}
-
-function echantillonner(path, n) {
-  const L = path.getTotalLength(), pts = [];
-  for (let i = 0; i <= n; i++) { const p = path.getPointAtLength(L * i / n); pts.push([p.x, p.y]); }
-  return pts;
-}
-function pointSur(pts, f) {
-  const k = Math.max(0, Math.min(1, f)) * (pts.length - 1), i = Math.floor(k), r = k - i;
-  const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)];
-  return [a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r];
 }
 
 /* ------------------------------------------------------------------ glisser pour câbler */
@@ -959,8 +949,8 @@ function majScene(snap) {
     else { const a = snap.appareils[L.mac] || {}; L.vers = a.present === false ? null : a.vers; L.depuis = a.present === false ? null : a.depuis; }
     const act = Math.max(L.vers || 0, L.depuis || 0);
     const sel = S.sel && ((L.sel.type === 'cable' && S.sel.type === 'cable' && S.sel.id === L.sel.id) || (L.sel.type === 'app' && S.sel.type === 'app' && S.sel.mac === L.mac));
-    L.path.setAttribute('opacity', !L.present ? .2 : sel ? 1 : act > 0 ? Math.min(.95, .5 + .07 * Math.log10(1 + act / 1e3)) : .5);
-    L.path.setAttribute('stroke-width', sel ? 5.5 : 3.4);
+    L.path.setAttribute('opacity', !L.present ? .2 : sel ? .8 : act > 0 ? .42 : .34);
+    L.path.setAttribute('stroke-width', sel ? 6 : 4.4);
   }
   for (const [mac, c] of geo.cartes) {
     const a = snap.appareils[mac] || {};
@@ -973,7 +963,6 @@ function majScene(snap) {
 
 /* ------------------------------------------------------------------ animation */
 function frequence(r) { return r > 0 ? Math.min(14, Math.max(1.5, 1.5 + 2.2 * Math.log10(Math.max(1, r / 1e3)))) : 0; }
-function cadence(r) { return r > 0 ? Math.min(12, Math.max(0.35, 1.5 * Math.log10(Math.max(1, r / 150)))) : 0; }
 let tPrec = performance.now();
 function boucle(t) {
   const dt = Math.min(0.1, (t - tPrec) / 1000);
@@ -1005,33 +994,35 @@ function boucle(t) {
       v.a = (v.a + (v.tours || 0) * 360 * dt) % 360;
       v.G.setAttribute('transform', `translate(${v.cx},${v.cy}) rotate(${v.a.toFixed(1)})`);
     }
-    for (const L of S.liens) {
-      if (!L.present) continue;
-      L.accV += cadence(L.vers || 0) * dt;
-      L.accD += cadence(L.depuis || 0) * dt;
-      while (L.accV >= 1) { L.accV -= 1; lancer(L, true); }
-      while (L.accD >= 1) { L.accD -= 1; lancer(L, false); }
-    }
-    const vivantes = [];
-    for (const p of S.particules) {
-      p.f += dt / p.duree;
-      if (p.f >= 1) { p.e.setAttribute('r', 0); S.pool.push(p.e); continue; }
-      const [x, y] = pointSur(p.L.pts, p.vers ? p.f : 1 - p.f);
-      p.e.setAttribute('cx', x.toFixed(1)); p.e.setAttribute('cy', y.toFixed(1));
-      vivantes.push(p);
-    }
-    S.particules = vivantes;
+    for (const L of S.liens) if (L.cometes) { avancer(L.cometes[0], L, L.vers || 0, dt); avancer(L.cometes[1], L, L.depuis || 0, dt); }
   }
   requestAnimationFrame(boucle);
 }
-function lancer(L, vers) {
-  if (S.particules.length > 700) return;
-  const r = vers ? L.vers : L.depuis;
-  const e = S.pool.pop() || el('circle', {}, S.gPaquets);
-  e.setAttribute('r', Math.min(5, 2 + 0.55 * Math.log10(Math.max(1, r / 1e3))).toFixed(1));
-  e.setAttribute('fill', vers ? C_VERS : C_DEPUIS);
-  const duree = Math.max(0.6, 1.5 - 0.09 * Math.log10(Math.max(1, r))) * (0.9 + 0.2 * Math.random()) * L.long;
-  S.particules.push({ e, L, vers, f: 0, duree });
+/* Trafic : une seule comète par sens et par câble, dessinée dans la gaine. Le débit la rend plus longue,
+   plus rapide et plus fréquente, mais n'en ajoute jamais une deuxième : un câble chargé reste lisible. */
+const TRAINEE = [1, .74, .52, .34, .2];   // couches superposées, tête commune : la queue s'estompe
+function comete(d, vers) {
+  const G = el('g', { fill: 'none', visibility: 'hidden' }, S.gPaquets);
+  const couches = TRAINEE.map(k => ({ k, e: el('path', { d, stroke: vers ? C_VERS : C_DEPUIS, 'stroke-width': 2.4, opacity: .34 }, G) }));
+  couches.push({ k: .1, e: el('path', { d, stroke: '#fff', 'stroke-width': 1.6, opacity: .95 }, G) });
+  return { G, couches, vers, tete: null, attente: Math.random() * 1.2, q: 0, v: 0 };
+}
+function avancer(c, L, debitBits, dt) {
+  if (c.tete === null) {
+    if (!(debitBits > 0)) return;
+    c.attente -= dt;
+    if (c.attente > 0) return;
+    const n = Math.min(1, Math.log10(1 + debitBits / 1e3) / 6);   // 0 = rien, 1 = 1 Gb/s
+    c.q = Math.min(L.long * .6, 60 + 200 * n);
+    c.v = Math.min(1100 + 1900 * n, (L.long + c.q) / .3);         // unités/s ; jamais moins de 0,3 s, sinon invisible
+    c.attente = (.12 + 1.8 * (1 - n) ** 2) * (.7 + .6 * Math.random());
+    c.tete = 0;
+    for (const { k, e } of c.couches) e.setAttribute('stroke-dasharray', `${(c.q * k).toFixed(1)} ${(L.long + 2 * c.q).toFixed(1)}`);
+    c.G.setAttribute('visibility', 'visible');
+  }
+  c.tete += c.v * dt;
+  if (c.tete >= L.long + c.q) { c.tete = null; c.G.setAttribute('visibility', 'hidden'); return; }
+  for (const { k, e } of c.couches) e.setAttribute('stroke-dashoffset', (c.vers ? c.q * k - c.tete : c.tete - L.long).toFixed(1));
 }
 
 /* ------------------------------------------------------------------ graphes */
